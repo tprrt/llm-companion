@@ -44,6 +44,10 @@ ollama_build_target: cpu
 # (e.g. "11.0.0" for RDNA3). Find your GPU with: rocminfo | grep gfx
 ollama_hsa_override_gfx_version: ""
 
+# KV cache type: "" (f16), "q8_0" or "q4_0". Off by default: on CPU, q8_0
+# halved prompt speed for little memory saved.
+ollama_kv_cache_type: ""
+
 # Whether Open WebUI chats let models think before answering by default.
 # Off on CPU hosts, where thinking can take longer than the answer; on with a
 # GPU. Per-model settings and the per-chat toggle override it either way.
