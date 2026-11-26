@@ -9,6 +9,10 @@ llm_web_port: 8080
 # ["192.168.1.0/24", "100.64.0.0/10"]. Empty opens the port to every source.
 llm_allowed_networks: []
 
+# Names and IPs clients use; when set, Caddy serves HTTPS with its local CA,
+# which clients must trust (see README). Empty keeps plain HTTP.
+llm_tls_hostnames: []
+
 # Directory containing the llm-companion project files on the TARGET host.
 # The Ollama image is built from the Dockerfile here, and the helper scripts
 # are installed from here.
