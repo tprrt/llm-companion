@@ -178,12 +178,9 @@ declare -a MODELS=(
     # 256K native context.
     "LFM3 1.7B|lfm3:1.7b|2|0|4096||any|cpu|general|Hybrid model for local agents; tools + thinking; ~1.1 GB"
 
-    # Open WebUI background-task model (see TASK_PRIORITY below).
-    "Qwen3 1.7B|qwen3:1.7b|2|0|4096|SYSTEM \"/no_think\"|any|cpu|task|Open WebUI background tasks; ~1.4 GB"
-
     # ── Any-arch embedding model (≤ 1 GB RAM) ───────────────────────────────
-    # Required by Open WebUI for RAG / document search; always pull.
-    "Nomic Embed Text|nomic-embed-text|1|0|8192||any|cpu|embedding|Open WebUI RAG / document search embedding; ~274 MB"
+    # Open WebUI's embedding model (RAG_EMBEDDING_MODEL); always pulled.
+    "EmbeddingGemma 300M|embeddinggemma:300m|1|0|2048||any|cpu|embedding|Open WebUI RAG / document search embedding; ~620 MB"
 )
 
 # ── Category priority lists (best tag first) ──────────────────────────────────
@@ -197,13 +194,11 @@ VISION_PRIORITY=(     "qwen3.8:27b" "gemma4:26b" "gemma4:12b" "gemma4:e4b" "mini
 # shellcheck disable=SC2034
 GENERAL_PRIORITY=(    "qwen3.8:27b" "gemma4:26b" "gemma4:12b" "gemma4:e4b" "ministral-3:3b" "lfm3:1.7b" )
 # shellcheck disable=SC2034
-EMBEDDING_PRIORITY=(  "nomic-embed-text" )
-# TASK_MODEL (see stack.yml) needs a tiny model that is always created regardless
-# of hardware tier, independent of whichever model wins the categories above —
-# otherwise Open WebUI's title-generation / search-query background tasks 404
-# on hosts where the "best" general pick isn't qwen3:1.7b itself.
+EMBEDDING_PRIORITY=(  "embeddinggemma:300m" )
+# TASK_MODEL (see stack.yml) is always created, whatever wins the
+# categories, or Open WebUI's background tasks fail with 404.
 # shellcheck disable=SC2034
-TASK_PRIORITY=(        "qwen3:1.7b" )
+TASK_PRIORITY=(        "qwen3.5:0.8b" )
 
 # ── Hardware compatibility ────────────────────────────────────────────────────
 # model_fits: returns 0 if the model can run on this hardware, 1 otherwise.
