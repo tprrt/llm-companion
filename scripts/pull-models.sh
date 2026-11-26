@@ -168,16 +168,10 @@ declare -a MODELS=(
     "Laguna XS 2.1|laguna-xs-2.1|0|24|32768||any|cuda|coding|MoE 33B/3B-active; agentic coding; faster than dense 27B; ~20 GB weights"
 
     # ── CPU models (any architecture) ───────────────────────────────────────
-    # Gates are the resident memory measured with Ollama 0.40.18 at the listed
-    # context on a Zen 5 laptop CPU (Ryzen AI 7 350, 8 cores), rounded up.
-    # Speeds below are prompt / generation tokens per second on that machine,
-    # for a ~1.8K-token code prompt. All of these return real tool calls; the
-    # Qwen2.5-Coder models they replace wrote tool calls as plain JSON text,
-    # which Ollama does not turn into tool_calls, so agents never saw them.
-    #
-    # These models think by default and ignore a "/no_think" system prompt on
-    # Ollama 0.40.x; disable thinking per request instead (Ollama "think":
-    # false, or "reasoning_effort": "none" on /v1).
+    # Gates: resident memory with Ollama 0.40.18 at the listed context, rounded
+    # up. Speeds: prompt / generation tok/s on a Zen 5 laptop CPU, from
+    # scripts/bench-models.py. These models think by default and ignore
+    # "/no_think": disable thinking per request ("think": false).
 
     # Best CPU coding model: Xiaomi's code/agent fine-tune of Qwen3.5-9B, with
     # vision. 71 / 6.7 tok/s, 7.6 GB at 16k.
