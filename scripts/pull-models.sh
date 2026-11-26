@@ -195,7 +195,7 @@ VISION_PRIORITY=(     "qwen3.8:27b" "gemma4:26b" "gemma4:12b" "gemma4:e4b" "mini
 GENERAL_PRIORITY=(    "qwen3.8:27b" "gemma4:26b" "gemma4:12b" "gemma4:e4b" "ministral-3:3b" "lfm3:1.7b" )
 # shellcheck disable=SC2034
 EMBEDDING_PRIORITY=(  "embeddinggemma:300m" )
-# TASK_MODEL (see stack.yml) is always created, whatever wins the
+# TASK_MODEL (kube/stack.yml.j2) is always created, whatever wins the
 # categories, or Open WebUI's background tasks fail with 404.
 # shellcheck disable=SC2034
 TASK_PRIORITY=(        "qwen3.5:0.8b" )
