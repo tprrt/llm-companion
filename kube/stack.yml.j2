@@ -143,24 +143,34 @@ spec:
   automountServiceAccountToken: false
   restartPolicy: Always
 
+{#
+  Settings the stack manages. Open WebUI v0.13 reads its environment only on
+  first start, so the init container also writes these on every start. "set"
+  replaces a value; "merge" updates single keys (null removes one).
+#}
+{% set owui_managed = {
+  'ollama.base_urls': {'set': ['http://localhost:11434']},
+  'ui.default_user_role': {'set': 'pending'},
+  'task.model.default': {'set': 'qwen3.5-0.8b-4k:latest'},
+  'task.model.params': {'merge': {'think': false}},
+  'models.default_params': {'merge': {'think': (none if llm_chat_thinking | bool else false)}},
+  'rag.embedding_engine': {'set': 'ollama'},
+  'rag.embedding_model': {'set': 'embeddinggemma:300m'},
+  'web.search.enable': {'set': true},
+  'web.search.engine': {'set': 'searxng'},
+  'web.search.searxng_query_url': {'set': 'http://localhost:8888/search?q=<query>&format=json'},
+} %}
   initContainers:
-    # Guards against stale pre-Alembic databases after an image upgrade.
-    # Open WebUI switched to Alembic-based migrations in the 0.x→0.9 series.
-    # Existing databases created before that switch have no alembic_version
-    # table; Open WebUI's own migration runner can't recover from that state
-    # and serves 500s instead of completing the migration.
-    # This container detects the missing-alembic_version condition and backs
-    # up + removes the database so Open WebUI initialises a clean schema on
-    # its next startup. It intentionally avoids importing the Open WebUI app
-    # (which would pull in the full dependency chain and OOM) and uses only
-    # stdlib sqlite3.
+    # Runs before Open WebUI, with stdlib sqlite3 only: writes the stack-managed
+    # settings (owui_managed) into the database, and backs up and removes a
+    # pre-Alembic database, which Open WebUI cannot migrate.
     - name: open-webui-db-guard # NOSONAR — S6864/S6870/S6873/S6892/S6897 inapplicable
       image: ghcr.io/open-webui/open-webui:v0.13.5 # keep in sync with the open-webui container below
       command:
         - python3
         - -c
         - |
-          import sqlite3, os, shutil
+          import json, os, shutil, sqlite3, time
           db = '/app/backend/data/webui.db'
           if not os.path.exists(db):
               print('No DB — fresh start, nothing to do')
@@ -176,6 +186,37 @@ spec:
                   print(f'Backing up to {bak} and removing so Open WebUI initialises a clean schema')
                   shutil.copy2(db, bak)
                   os.remove(db)
+
+          # Stack-managed settings: only once Open WebUI has created its config
+          # table; before that, it seeds the table from its environment.
+          managed = json.loads(os.environ['LLM_MANAGED_SETTINGS'])
+          if os.path.exists(db):
+              c = sqlite3.connect(db)
+              if c.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'config'").fetchone():
+                  changed = []
+                  for key, spec in managed.items():
+                      row = c.execute('SELECT value FROM config WHERE key = ?', (key,)).fetchone()
+                      old = json.loads(row[0]) if row else None
+                      if 'merge' in spec:
+                          new = dict(old) if isinstance(old, dict) else {}
+                          for k, v in spec['merge'].items():
+                              if v is None:
+                                  new.pop(k, None)
+                              else:
+                                  new[k] = v
+                      else:
+                          new = spec['set']
+                      if row is None or new != old:
+                          c.execute('INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?) '
+                                    'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+                                    (key, json.dumps(new, separators=(',', ':')), int(time.time())))
+                          changed.append(key)
+                  c.commit()
+                  print('Stack-managed settings updated: ' + (', '.join(changed) if changed else 'none, all current'))
+              c.close()
+      env:
+        - name: LLM_MANAGED_SETTINGS
+          value: {{ owui_managed | to_json | to_json }}
       resources:
         requests:
           cpu: 50m
@@ -282,7 +323,7 @@ spec:
           value: "3000"
         # Pod mode: Ollama is reachable on localhost within the shared network namespace.
         - name: OLLAMA_BASE_URL
-          value: "http://localhost:11434"
+          value: "{{ owui_managed['ollama.base_urls'].set[0] }}"
         - name: ANONYMIZED_TELEMETRY
           value: "false"
         - name: ENABLE_SIGNUP
@@ -290,14 +331,14 @@ spec:
         # Open WebUI disables sign-ups after the first admin; if re-enabled,
         # new accounts wait for approval.
         - name: DEFAULT_USER_ROLE
-          value: "pending"
+          value: "{{ owui_managed['ui.default_user_role'].set }}"
         # Allow generating API keys from the UI (Settings → Account).
         - name: ENABLE_API_KEYS
           value: "true"
         # Small model for background tasks (titles, search queries). Must match
         # the model ID, ":latest" included, or Open WebUI uses the chat model.
         - name: TASK_MODEL
-          value: "qwen3.5-0.8b-4k:latest"
+          value: "{{ owui_managed['task.model.default'].set }}"
         # The task model thinks by default and Ollama 0.40.x ignores a
         # "/no_think" prompt; without this, short tasks spend their whole
         # token budget thinking and return nothing.
@@ -320,18 +361,20 @@ spec:
         # RAG works once the embedding model is pulled in Ollama
         # (pull-models.sh always pulls it). Until then, RAG is simply inactive.
         - name: RAG_EMBEDDING_ENGINE
-          value: "ollama"
+          value: "{{ owui_managed['rag.embedding_engine'].set }}"
         # Without this, Open WebUI asks Ollama for its sentence-transformers
         # default model name, which Ollama does not have.
         - name: RAG_EMBEDDING_MODEL
-          value: "embeddinggemma:300m"
+          value: "{{ owui_managed['rag.embedding_model'].set }}"
         # Web search via SearXNG sidecar (localhost:8888 — shared pod network).
-        - name: ENABLE_RAG_WEB_SEARCH
+        # Open WebUI v0.13 reads ENABLE_WEB_SEARCH / WEB_SEARCH_ENGINE; the
+        # older ENABLE_RAG_WEB_SEARCH / RAG_WEB_SEARCH_ENGINE are ignored.
+        - name: ENABLE_WEB_SEARCH
           value: "true"
-        - name: RAG_WEB_SEARCH_ENGINE
-          value: "searxng"
+        - name: WEB_SEARCH_ENGINE
+          value: "{{ owui_managed['web.search.engine'].set }}"
         - name: SEARXNG_QUERY_URL
-          value: "http://localhost:8888/search?q=<query>&format=json"
+          value: "{{ owui_managed['web.search.searxng_query_url'].set }}"
         # Secret key for session signing — read from the Kubernetes Secret.
         - name: WEBUI_SECRET_KEY
           valueFrom:

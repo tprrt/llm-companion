@@ -934,6 +934,15 @@ archives. To restore one:
    podman volume import llm-open-webui-data ~/llm-companion-backups/llm-open-webui-data-<timestamp>.tar
    systemctl --user start llm-companion
 
+Open WebUI keeps its settings in its database and reads its environment
+only on first start, so the stack writes the settings it manages into that
+database on every start: the task model and the embedding model, web search
+through SearXNG, the Ollama URL, the role of new sign-ups (``pending``) and
+the default ``think`` parameter (``llm_chat_thinking``). Changes to these in
+the admin UI are reverted at the next restart; change them in the template
+or the Ansible variables instead. Every other setting stays under the admin
+UI's control.
+
 Image versions are pinned in ``kube/stack.yml.j2``. Podman pulls missing
 images when the pod starts; pulling them before the playbook run keeps that
 start within the unit's 300 s start timeout:
