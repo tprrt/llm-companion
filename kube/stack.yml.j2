@@ -10,10 +10,10 @@
 #
 # Contains (in order):
 #   1. PersistentVolumeClaims (ollama-models, open-webui-data,
-#      open-terminal-data, caddy-data)
+#      open-terminal-data, caddy-data, pgvector-data)
 #   2. ConfigMap with the Caddyfile (from caddy/Caddyfile) and SearXNG settings
-#   3. Pod with six containers: ollama, open-webui, open-terminal, searxng,
-#      tika, caddy
+#   3. Pod with seven containers: ollama, open-webui, open-terminal,
+#      searxng, tika, pgvector, caddy
 #
 # Pod mode (single-pod networking):
 #   All containers share the same network namespace. They communicate
@@ -102,6 +102,20 @@ spec:
       storage: 1Gi
 
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: llm-pgvector-data
+  labels:
+    app: llm-companion
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+
+---
 # ConfigMap with the Caddyfile and SearXNG settings.
 # All addresses use localhost because all containers share the pod network namespace.
 # The Caddyfile is caddy/Caddyfile, inserted at render time.
@@ -167,7 +181,7 @@ spec:
     # settings (owui_managed) into the database, and backs up and removes a
     # pre-Alembic database, which Open WebUI cannot migrate.
     - name: open-webui-db-guard # NOSONAR — S6864/S6870/S6873/S6892/S6897 inapplicable
-      image: ghcr.io/open-webui/open-webui:v0.13.5 # keep in sync with the open-webui container below
+      image: ghcr.io/open-webui/open-webui:v0.13.5-slim # keep in sync with the open-webui container below
       command:
         - python3
         - -c
@@ -318,7 +332,7 @@ spec:
 
     # ── Open WebUI ───────────────────────────────────────────────────────────
     - name: open-webui # NOSONAR — Podman pod, not Kubernetes; S6864/S6870/S6873/S6892/S6897 are inapplicable
-      image: ghcr.io/open-webui/open-webui:v0.13.5
+      image: ghcr.io/open-webui/open-webui:v0.13.5-slim
       env:
         # Open WebUI binds on port 3000 (not 8080) to avoid conflicting with Caddy.
         - name: PORT
@@ -356,12 +370,9 @@ spec:
         # Cache the Ollama model list instead of re-fetching it on every request.
         - name: ENABLE_BASE_MODELS_CACHE
           value: "true"
-        # Use Ollama for RAG embeddings instead of loading sentence-transformer
-        # models locally inside open-webui. Without this, open-webui loads
-        # PyTorch ML models into memory at runtime, consuming 1-2 GB that is
-        # then unavailable to Ollama when loading chat models.
-        # RAG works once the embedding model is pulled in Ollama
-        # (pull-models.sh always pulls it). Until then, RAG is simply inactive.
+        # Embeddings for document search come from Ollama: the slim image
+        # cannot run embedding models itself. RAG works once the embedding
+        # model is pulled in Ollama (pull-models.sh always pulls it).
         - name: RAG_EMBEDDING_ENGINE
           value: "{{ owui_managed['rag.embedding_engine'].set }}"
         # Without this, Open WebUI asks Ollama for its sentence-transformers
@@ -382,6 +393,15 @@ spec:
           value: "{{ owui_managed['rag.content_extraction_engine'].set }}"
         - name: TIKA_SERVER_URL
           value: "{{ owui_managed['rag.tika_server_url'].set }}"
+        # Document vectors in the pgvector sidecar: the slim image, which
+        # halves Open WebUI's memory, has no other vector store.
+        - name: VECTOR_DB
+          value: "pgvector"
+        - name: PGVECTOR_DB_URL
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: pgvector-db-url
         # Secret key for session signing — read from the Kubernetes Secret.
         - name: WEBUI_SECRET_KEY
           valueFrom:
@@ -583,6 +603,76 @@ spec:
           drop:
             - ALL
 
+    # ── PostgreSQL + pgvector ────────────────────────────────────────────────
+    # Open WebUI's document vector store (the slim image supports no other).
+    # Internal only — reachable on localhost:5432. Small buffers and few
+    # connections: one Open WebUI process is its only client.
+    - name: pgvector # NOSONAR — storage limits inapplicable to podman play kube
+      image: docker.io/pgvector/pgvector:0.8.7-pg18-trixie
+      args:
+        - -c
+        - shared_buffers=32MB
+        - -c
+        - max_connections=20
+        - -c
+        - work_mem=4MB
+      env:
+        - name: POSTGRES_USER
+          value: "openwebui"
+        - name: POSTGRES_DB
+          value: "openwebui"
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: pgvector-password
+      livenessProbe:
+        exec:
+          command:
+            - pg_isready
+            - -h
+            - 127.0.0.1
+            - -U
+            - openwebui
+            - -d
+            - openwebui
+        initialDelaySeconds: 10
+        periodSeconds: 30
+        timeoutSeconds: 5
+      readinessProbe:
+        exec:
+          command:
+            - pg_isready
+            - -h
+            - 127.0.0.1
+            - -U
+            - openwebui
+            - -d
+            - openwebui
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        timeoutSeconds: 5
+      resources:
+        requests:
+          cpu: 50m
+          memory: 32Mi
+        limits:
+          cpu: 1000m
+          memory: 512Mi
+      # Run as postgres: under keep-id the host user cannot write the volume,
+      # and without a user switch no capability is needed.
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        # PostgreSQL 18 images keep PGDATA under /var/lib/postgresql/18/,
+        # so major upgrades can live side by side in the same volume.
+        - name: pgvector-data
+          mountPath: /var/lib/postgresql
+
     # ── Caddy ────────────────────────────────────────────────────────────────
     - name: caddy # NOSONAR — Podman pod, not Kubernetes; S6864/S6870/S6873/S6892/S6897 are inapplicable
       image: docker.io/library/caddy:2.11.9
@@ -661,6 +751,9 @@ spec:
     - name: caddy-data
       persistentVolumeClaim:
         claimName: llm-caddy-data
+    - name: pgvector-data
+      persistentVolumeClaim:
+        claimName: llm-pgvector-data
     # ConfigMap volume: mounts the embedded Caddyfile into the Caddy container.
     - name: caddyfile
       configMap:

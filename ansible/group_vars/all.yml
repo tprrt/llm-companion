@@ -23,9 +23,8 @@ llm_project_dir: "{{ ansible_facts['user_dir'] }}/llm-companion"
 llm_repo_dir: "{{ playbook_dir }}/.."
 
 # ── Backups ──────────────────────────────────────────────────────────────────
-# When a playbook run changes the stack, the Open WebUI data volume (users,
-# chats, settings) is exported here before the service restarts. Only the
-# newest llm_backup_keep archives are kept.
+# Open WebUI and pgvector volumes are exported here before a restart; the
+# newest llm_backup_keep archives of each are kept.
 llm_backup_dir: "{{ ansible_facts['user_dir'] }}/llm-companion-backups"
 llm_backup_keep: 3
 
