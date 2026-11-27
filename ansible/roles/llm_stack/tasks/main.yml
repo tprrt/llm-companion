@@ -157,6 +157,28 @@
         dest: "{{ ansible_facts['user_dir'] }}/.config/ollama/searxng-api-key.env"
         mode: "0600"
 
+# ── Generate PostgreSQL password (Open WebUI's pgvector document store) ───────
+- name: Check if pgvector password file exists
+  ansible.builtin.stat:
+    path: "{{ ansible_facts['user_dir'] }}/.config/ollama/pgvector-password.env"
+  register: llm_stack_pgvector_password_file
+
+- name: Generate pgvector password
+  when: not llm_stack_pgvector_password_file.stat.exists
+  no_log: true # secret material — never let this block reach -v output or logs
+  block:
+    - name: Generate random hex password
+      ansible.builtin.command:
+        cmd: openssl rand -hex 32
+      register: llm_stack_pgvector_password_raw
+      changed_when: false
+
+    - name: Write pgvector password to file
+      ansible.builtin.copy:
+        content: "PGVECTOR_PASSWORD={{ llm_stack_pgvector_password_raw.stdout }}\n"
+        dest: "{{ ansible_facts['user_dir'] }}/.config/ollama/pgvector-password.env"
+        mode: "0600"
+
 # ── Read secrets from files ───────────────────────────────────────────────────
 - name: Read Ollama API key
   ansible.builtin.command:
@@ -216,6 +238,18 @@
 - name: Parse SearXNG API key value
   ansible.builtin.set_fact:
     llm_stack_searxng_api_key: "{{ llm_stack_searxng_api_key_line.stdout | regex_replace('^SEARXNG_API_KEY=', '') }}"
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Read pgvector password
+  ansible.builtin.command:
+    cmd: grep PGVECTOR_PASSWORD "{{ ansible_facts['user_dir'] }}/.config/ollama/pgvector-password.env"
+  register: llm_stack_pgvector_password_line
+  changed_when: false
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Parse pgvector password value
+  ansible.builtin.set_fact:
+    llm_stack_pgvector_password: "{{ llm_stack_pgvector_password_line.stdout | regex_replace('^PGVECTOR_PASSWORD=', '') }}"
   no_log: true # secret material — never let this reach -v output or logs
 
 # ── Render and place secrets YAML ─────────────────────────────────────────────
