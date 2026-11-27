@@ -11,7 +11,7 @@
 # Container health (via podman inspect):
 #   Reads Podman's native health state, which is driven by the livenessProbe
 #   fields in kube/stack.yml.j2. No curl or exec into the container needed.
-#   Ollama, Open WebUI, Open Terminal, SearXNG, Caddy → healthy / unhealthy
+#   Ollama, Open WebUI, Open Terminal, SearXNG, Tika, Caddy → healthy / unhealthy
 #
 # Via Caddy (:8080, the only published port; HTTPS when TLS is on):
 #   Open WebUI    localhost:8080   GET /health         → HTTP 200
@@ -87,6 +87,7 @@ pod_health_check "llm-companion-ollama"        "Ollama"         || rc=1
 pod_health_check "llm-companion-open-webui"    "Open WebUI"     || rc=1
 pod_health_check "llm-companion-open-terminal" "Open Terminal"  || rc=1
 pod_health_check "llm-companion-searxng"       "SearXNG"        || rc=1
+pod_health_check "llm-companion-tika"          "Tika"           || rc=1
 pod_health_check "llm-companion-caddy"         "Caddy"          || rc=1
 
 printf '%b── Via Caddy (:8080) ───────────────────────────────%b\n' "${CYAN}" "${NC}"
