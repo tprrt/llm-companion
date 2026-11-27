@@ -48,11 +48,12 @@ Stack architecture
    │                              └─────────┘  └───────────┘│
    └────────────────────────────────────────────────────────┘
 
-- All five containers share the same **network namespace** (single Pod)
+- All six containers share the same **network namespace** (single Pod)
 - Containers communicate via **localhost**, not DNS names
 - **Caddy** is the only container with a port published to the host (``:8080``)
 - **Open WebUI** runs on port **3000** internally (not 8080, to avoid conflicting with Caddy)
 - **SearXNG** runs on port **8888** internally — used by Open WebUI for web search; also reachable externally at ``:8080/searxng/`` via Caddy, with its own Bearer token (``~/.config/ollama/searxng-api-key.env``)
+- **Tika** runs on port **9998** internally — extracts text from documents uploaded to Open WebUI (PDF, Office files) for document search
 - **Open Terminal** runs on port **8000** internally — gives Open WebUI agents a sandboxed shell, never exposed outside the pod
 - **Caddy** enforces a Bearer token on ``/ollama/api/*``, ``/ollama/v1/*``, and ``/searxng/*``
 
@@ -953,6 +954,7 @@ start within the unit's 300 s start timeout:
    podman pull ghcr.io/open-webui/open-webui:v0.13.5
    podman pull ghcr.io/open-webui/open-terminal:0.18.6-slim
    podman pull docker.io/searxng/searxng:2026.10.7-6671d89be
+   podman pull docker.io/apache/tika:3.4.0.0
 
 ``AutoUpdate=registry`` in ``kube/llm-companion.kube`` also enables automatic updates via:
 
