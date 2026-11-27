@@ -23,40 +23,35 @@ Stack architecture
 
 .. code-block::
 
-   Internet / LAN / VPN
-           │
-        :8080  ← firewalld / ufw opens only this port
-           │
-   ┌────────────────────────────────────────────────────────┐
-   │  llm-companion Pod  (shared network namespace)         │
-   │                                                        │
-   │  ┌──────────────────────────────────────────────────┐  │
-   │  │  caddy  :8080 (hostPort)                         │  │
-   │  │  Bearer token auth on /ollama/api/* /ollama/v1/* │  │
-   │  │  Passes /searxng/* to SearXNG (Bearer token)     │  │
-   │  │  Passes / to Open WebUI                          │  │
-   │  └───────────────────┬──────────────────────────────┘  │
-   │                      │ localhost                       │
-   │  ┌───────────────────▼──┐  ┌───────────────────────┐   │
-   │  │  ollama :11434       │  │  open-webui :3000     │   │
-   │  │  (internal)          │  └────────┬──────────┬───┘   │
-   │  └──────────────────────┘           │          │       │
-   │                              ┌──────▼──┐  ┌────▼──────┐│
-   │                              │ searxng │  │   open-   ││
-   │                              │  :8888  │  │ terminal  ││
-   │                              │         │  │  :8000    ││
-   │                              └─────────┘  └───────────┘│
-   └────────────────────────────────────────────────────────┘
+   LAN / VPN clients (browser, OpenCode)
+     │  :8080, plain HTTP or HTTPS (llm_tls_hostnames); firewalld / ufw
+     │  open only this port, optionally only to llm_allowed_networks
+     ▼
+   llm-companion Pod: one network namespace, containers talk over localhost
 
-- All seven containers share the same **network namespace** (single Pod)
-- Containers communicate via **localhost**, not DNS names
-- **Caddy** is the only container with a port published to the host (``:8080``)
-- **Open WebUI** runs on port **3000** internally (not 8080, to avoid conflicting with Caddy)
-- **SearXNG** runs on port **8888** internally — used by Open WebUI for web search; also reachable externally at ``:8080/searxng/`` via Caddy, with its own Bearer token (``~/.config/ollama/searxng-api-key.env``)
-- **Tika** runs on port **9998** internally — extracts text from documents uploaded to Open WebUI (PDF, Office files) for document search
-- **PostgreSQL** with pgvector runs on port **5432** internally — stores Open WebUI's document vectors. Open WebUI runs its slim image, which uses half the memory of the full one but has no other vector store and no built-in document parsers or local speech-to-text
-- **Open Terminal** runs on port **8000** internally — gives Open WebUI agents a sandboxed shell, never exposed outside the pod
-- **Caddy** enforces a Bearer token on ``/ollama/api/*``, ``/ollama/v1/*``, and ``/searxng/*``
+   caddy :8080, the only published port
+     ├─ /ollama/api/*, /ollama/v1/*   Ollama key    → ollama :11434
+     ├─ /searxng/*                    SearXNG key   → searxng :8888
+     └─ everything else               own login     → open-webui :3000
+
+   open-webui :3000
+     ├─ chats, task model, embeddings  → ollama :11434
+     ├─ web search                     → searxng :8888
+     ├─ document text extraction       → tika :9998
+     ├─ document vectors               → pgvector :5432 (PostgreSQL)
+     └─ agent shell, once connected    → open-terminal :8000
+
+- Only Caddy publishes a port; the other services are reachable only inside
+  the pod
+- Open WebUI listens on 3000, not 8080, so it does not clash with Caddy
+- The Ollama and SearXNG keys are in ``~/.config/ollama/api-key.env`` and
+  ``~/.config/ollama/searxng-api-key.env`` on the host
+- Open WebUI runs its slim image: half the memory of the full one, but no
+  vector store other than pgvector, no built-in document parsers (Tika
+  replaces them) and no local speech-to-text
+- Open Terminal is used only once an admin connects it in Open WebUI
+  (Admin → Connections), with the key from
+  ``~/.config/ollama/open-terminal-api-key.env``
 
 .. warning::
 
@@ -88,7 +83,7 @@ Directory layout
    │       ├── common/               # Dirs, linger, subuid/subgid
    │       ├── firewall/             # firewalld (Fedora) or ufw (Debian)
    │       ├── podman/               # Install Podman, SELinux boolean, build image
-   │       └── llm_stack/            # Copy manifest, generate secrets, enable service
+   │       └── llm_stack/            # Render manifest, secrets, service; back up and restart on change
    │
    ├── caddy/
    │   └── Caddyfile                 # The Caddy config, embedded in the rendered manifest
@@ -101,14 +96,21 @@ Directory layout
    │   ├── Modelfile.gemma4-12b
    │   └── Modelfile.mimo-v2.6-9b
    │
-   └── scripts/
-       ├── vm.sh                     # Manage QEMU/KVM VMs (local or remote)
-       ├── setup-host.sh             # Detect hardware, run the playbook, start the service
-       ├── detect-hardware.sh        # Print the accelerator and ollama_build_target
-       ├── pull-models.sh            # Hardware-aware model pull + variant creation
-       ├── generate-api-key.sh       # Create Bearer token for the Caddy proxy
-       ├── check-services.sh         # Health checks for the stack
-       └── functional-tests.sh       # On-demand behavioral checks (real inference, search, auth)
+   ├── scripts/
+   │   ├── vm.sh                     # Manage QEMU/KVM VMs (local or remote)
+   │   ├── setup-host.sh             # Detect hardware, run the playbook, start the service
+   │   ├── detect-hardware.sh        # Print the accelerator and ollama_build_target
+   │   ├── pull-models.sh            # Hardware-aware model pull + variant creation
+   │   ├── generate-api-key.sh       # Create Bearer token for the Caddy proxy
+   │   ├── check-services.sh         # Health checks for the stack
+   │   ├── functional-tests.sh       # On-demand behavioral checks (real inference, search, auth)
+   │   ├── render-stack.sh           # Render kube/stack.yml.j2 by hand for podman kube play
+   │   └── bench-models.py           # Measure model speed, memory, tool calls and image input
+   │
+   ├── tests/
+   │   └── test-pull-models.sh       # Model selection per hardware profile (run in CI)
+   │
+   └── renovate.json                 # Update pull requests for the pinned versions
 
 ----
 
