@@ -27,8 +27,8 @@
 	}
 
 	handle @ollama_api {
-		# Reject requests without the correct Bearer token.
-		@unauthorized not header Authorization "Bearer {$OLLAMA_API_KEY}"
+		# OLLAMA_KEYS: accepted keys as key1|key2|...; unset matches nothing.
+		@unauthorized not header_regexp Authorization "^Bearer ({$OLLAMA_KEYS:$^})$"
 		respond @unauthorized "Unauthorized" 401
 
 		# Strip the /ollama prefix before forwarding to Ollama.
@@ -52,8 +52,8 @@
 	}
 
 	handle @searxng {
-		# Reject requests without the correct Bearer token.
-		@unauthorized not header Authorization "Bearer {$SEARXNG_API_KEY}"
+		# Same scheme as above, with the SearXNG keys (SEARXNG_KEYS).
+		@unauthorized not header_regexp Authorization "^Bearer ({$SEARXNG_KEYS:$^})$"
 		respond @unauthorized "Unauthorized" 401
 
 		uri strip_prefix /searxng

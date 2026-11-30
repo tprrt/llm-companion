@@ -277,10 +277,7 @@ step_auth() {
         fail "Auth — wrong Bearer token rejected" "Expected HTTP 401, got HTTP ${code:-<no response>}"
     fi
 
-    # Caddy's matcher is `not header Authorization "Bearer {$OLLAMA_API_KEY}"`
-    # — if Caddy's own OLLAMA_API_KEY were ever empty, a literal empty
-    # Bearer token would match it and slip through. Check that directly
-    # rather than relying on the wrong-token case above to catch it.
+    # An empty entry in Caddy's OLLAMA_KEYS would let an empty token through.
     code=$(printf 'header = "Authorization: Bearer "\n' \
         | curl "${TLS_OPTS[@]}" -s --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' -K - \
             "${BASE_URL}/ollama/api/tags" 2>/dev/null)
@@ -290,8 +287,8 @@ step_auth() {
         fail "Auth — empty Bearer token rejected" "Expected HTTP 401, got HTTP ${code:-<no response>}"
     fi
 
-    # The SearXNG route checks its own key ({$SEARXNG_API_KEY}): same empty
-    # token check, and the Ollama key must not open it.
+    # The SearXNG route checks its own keys (SEARXNG_KEYS): same empty token
+    # check, and the Ollama key must not open it.
     code=$(printf 'header = "Authorization: Bearer "\n' \
         | curl "${TLS_OPTS[@]}" -s --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' -K - \
             "${BASE_URL}/searxng/" 2>/dev/null)
