@@ -18,7 +18,7 @@
 #   clean     Stop + delete overlay/seed/golden + unit file for one VM (--name) or all
 #   mrproper  Like clean, but also delete the downloaded base image(s)
 #   status    Show whether the VM is running and its connection info
-#   logs      Stream the VM console log (tail -f)
+#   logs      Follow the VM journal over SSH (the console log until SSH is up)
 #   console   Open an SSH session into the running VM
 #   check     Check that all services are up and healthy (requires running VM)
 #   functional-check
