@@ -547,7 +547,7 @@ These options are only valid for ``build``. Other subcommands read the values fr
    ./scripts/vm.sh build --disk 60              # 60 GB overlay disk
    ./scripts/vm.sh build --ssh-port 2222        # host SSH port  (default: 2222)
    ./scripts/vm.sh build --web-port 8080        # host web port  (default: 8080)
-   ./scripts/vm.sh build --image /path/to/Fedora-Cloud-Base-Generic.x86_64-44-1.7.qcow2
+   ./scripts/vm.sh build --image /path/to/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
 
 Remote server:
 
