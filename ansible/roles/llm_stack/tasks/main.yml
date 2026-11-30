@@ -252,6 +252,88 @@
     llm_stack_pgvector_password: "{{ llm_stack_pgvector_password_line.stdout | regex_replace('^PGVECTOR_PASSWORD=', '') }}"
   no_log: true # secret material — never let this reach -v output or logs
 
+# ── Per-client keys (llm_clients) ─────────────────────────────────────────────
+# Caddy accepts these keys besides the host keys; a removed client loses its
+# keys and its file.
+- name: Check llm_clients entries
+  ansible.builtin.assert:
+    that:
+      - item.name is defined
+      - item.name is match('^[a-z0-9][a-z0-9-]{0,31}$')
+      - llm_clients | map(attribute='name') | select('equalto', item.name) | list | length == 1
+    fail_msg: >-
+      llm_clients: each entry needs a unique name of lowercase letters, digits
+      and dashes (up to 32), got '{{ item.name | default('') }}'
+    quiet: true
+  loop: "{{ llm_clients }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+
+- name: Create the client key directory
+  ansible.builtin.file:
+    path: "{{ ansible_facts['user_dir'] }}/.config/ollama/clients"
+    state: directory
+    mode: "0700"
+
+- name: Generate keys for new clients
+  ansible.builtin.shell:
+    cmd: >-
+      umask 077 &&
+      printf 'OLLAMA_API_KEY=sk-ollama-%s-%s\nSEARXNG_API_KEY=sk-searxng-%s-%s\n'
+      '{{ item.name }}' "$(openssl rand -hex 24)" '{{ item.name }}' "$(openssl rand -hex 24)"
+      > '{{ ansible_facts['user_dir'] }}/.config/ollama/clients/{{ item.name }}.env'
+    creates: "{{ ansible_facts['user_dir'] }}/.config/ollama/clients/{{ item.name }}.env"
+  loop: "{{ llm_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Read the client keys
+  ansible.builtin.slurp:
+    src: "{{ ansible_facts['user_dir'] }}/.config/ollama/clients/{{ item.name }}.env"
+  loop: "{{ llm_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: llm_stack_client_key_files
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Build the key lists Caddy accepts
+  ansible.builtin.set_fact:
+    llm_stack_ollama_keys: >-
+      {{ ([llm_stack_api_key]
+          + (llm_stack_client_key_files.results
+             | map(attribute='content') | map('b64decode')
+             | map('regex_search', '(?m)^OLLAMA_API_KEY=(\S+)$', '\1') | map('first')))
+         | join('|') }}
+    llm_stack_searxng_keys: >-
+      {{ ([llm_stack_searxng_api_key]
+          + (llm_stack_client_key_files.results
+             | selectattr('item.searxng', 'defined') | selectattr('item.searxng')
+             | map(attribute='content') | map('b64decode')
+             | map('regex_search', '(?m)^SEARXNG_API_KEY=(\S+)$', '\1') | map('first')))
+         | join('|') }}
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Find client key files
+  ansible.builtin.find:
+    paths: "{{ ansible_facts['user_dir'] }}/.config/ollama/clients"
+    patterns: "*.env"
+  register: llm_stack_client_files
+
+- name: Remove the key files of clients no longer listed
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: >-
+    {{ llm_stack_client_files.files
+       | rejectattr('path', 'in', llm_clients | map(attribute='name')
+                                 | map('regex_replace', '^', ansible_facts['user_dir'] ~ '/.config/ollama/clients/')
+                                 | map('regex_replace', '$', '.env')
+                                 | list)
+       | list }}
+  loop_control:
+    label: "{{ item.path | basename }}"
+
 # ── Render and place secrets YAML ─────────────────────────────────────────────
 - name: Render secrets YAML from template
   ansible.builtin.template:

@@ -30,8 +30,8 @@ Stack architecture
    llm-companion Pod: one network namespace, containers talk over localhost
 
    caddy :8080, the only published port
-     ├─ /ollama/api/*, /ollama/v1/*   Ollama key    → ollama :11434
-     ├─ /searxng/*                    SearXNG key   → searxng :8888
+     ├─ /ollama/api/*, /ollama/v1/*   Ollama keys   → ollama :11434
+     ├─ /searxng/*                    SearXNG keys  → searxng :8888
      └─ everything else               own login     → open-webui :3000
 
    open-webui :3000
@@ -44,8 +44,9 @@ Stack architecture
 - Only Caddy publishes a port; the other services are reachable only inside
   the pod
 - Open WebUI listens on 3000, not 8080, so it does not clash with Caddy
-- The Ollama and SearXNG keys are in ``~/.config/ollama/api-key.env`` and
-  ``~/.config/ollama/searxng-api-key.env`` on the host
+- The host's Ollama and SearXNG keys are in ``~/.config/ollama/api-key.env``
+  and ``~/.config/ollama/searxng-api-key.env``; each client listed in
+  ``llm_clients`` gets its own (see `Per-client keys`_)
 - Open WebUI runs its slim image: half the memory of the full one, but no
   vector store other than pgvector, no built-in document parsers (Tika
   replaces them) and no local speech-to-text
@@ -971,6 +972,27 @@ start within the unit's 300 s start timeout:
    systemctl --user enable --now podman-auto-update.timer
 
 ----
+
+Per-client keys
+---------------
+
+Give each device or person its own key, so one can be revoked without
+touching the others. List them in ``ansible/group_vars/all.yml`` or the
+host's inventory entry:
+
+.. code-block:: yaml
+
+   llm_clients:
+     - name: laptop
+     - name: phone
+       searxng: true    # also accept its key on /searxng/
+
+After a playbook run, each client's keys are in
+``~/.config/ollama/clients/<name>.env`` on the host (``OLLAMA_API_KEY`` and
+``SEARXNG_API_KEY``); copy them to that client. Remove an entry and re-run
+the playbook to revoke its keys: Caddy stops accepting them and the file is
+deleted. The host keys keep working either way, and the health checks use
+them.
 
 Rotating the API key
 --------------------

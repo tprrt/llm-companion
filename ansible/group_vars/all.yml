@@ -9,6 +9,10 @@ llm_web_port: 8080
 # ["192.168.1.0/24", "100.64.0.0/10"]. Empty opens the port to every source.
 llm_allowed_networks: []
 
+# Clients with their own keys in ~/.config/ollama/clients/<name>.env;
+# removing one revokes them. e.g. [{name: laptop}, {name: phone, searxng: true}]
+llm_clients: []
+
 # Names and IPs clients use; when set, Caddy serves HTTPS with its local CA,
 # which clients must trust (see README). Empty keeps plain HTTP.
 llm_tls_hostnames: []

@@ -677,18 +677,19 @@ spec:
     - name: caddy # NOSONAR — Podman pod, not Kubernetes; S6864/S6870/S6873/S6892/S6897 are inapplicable
       image: docker.io/library/caddy:2.11.9
       env:
-        # API key for Ollama Bearer token auth — read from the Kubernetes Secret.
-        - name: OLLAMA_API_KEY
+        # Keys accepted on the Ollama and SearXNG routes, as regex
+        # alternations (key1|key2|...): the host keys plus one per client
+        # in llm_clients. Built by the llm_stack role.
+        - name: OLLAMA_KEYS
           valueFrom:
             secretKeyRef:
               name: llm-companion-secrets
-              key: ollama-api-key
-        # API key for the /searxng/ route, separate from the Ollama key.
-        - name: SEARXNG_API_KEY
+              key: ollama-keys
+        - name: SEARXNG_KEYS
           valueFrom:
             secretKeyRef:
               name: llm-companion-secrets
-              key: searxng-api-key
+              key: searxng-keys
 {% if llm_tls_hostnames %}
         # TLS on (llm_tls_hostnames): certificates from Caddy's local CA for
         # these names plus localhost, no HTTP-to-HTTPS redirect. See the
