@@ -176,6 +176,7 @@ vm_mrproper() {
         stop_by_name "${n}"
         distros["$(grep '^DISTRO=' "${VM_DIR}/${n}.conf" | cut -d= -f2-)"]=1
         clean_one "${n}"
+        remove_unit "${n}"
         rm -f "${VM_DIR}/${n}.conf"
         info "Artifacts for '${n}' deleted."
     done
