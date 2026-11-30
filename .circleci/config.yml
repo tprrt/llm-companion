@@ -204,7 +204,7 @@ jobs:
           command: |
             rc=0
             for f in \
-              scripts/*.sh tests/*.sh Dockerfile caddy/Caddyfile *.container *.network modelfiles/Modelfile.* \
+              scripts/*.sh scripts/vm/*.sh tests/*.sh Dockerfile caddy/Caddyfile *.container *.network modelfiles/Modelfile.* \
               kube/*.j2 kube/*.kube *.properties \
               $(find ansible -name '*.yml'); do
               [ -f "$f" ] || continue

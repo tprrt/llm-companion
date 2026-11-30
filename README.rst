@@ -99,6 +99,7 @@ Directory layout
    │
    ├── scripts/
    │   ├── vm.sh                     # Manage QEMU/KVM VMs (local or remote)
+   │   ├── vm/                       # vm.sh subcommands and the in-VM setup script
    │   ├── setup-host.sh             # Detect hardware, run the playbook, start the service
    │   ├── detect-hardware.sh        # Print the accelerator and ollama_build_target
    │   ├── pull-models.sh            # Hardware-aware model pull + variant creation
