@@ -65,7 +65,10 @@ jobs:
   sonarcloud-scan:
     executor: docker-sonarcloud
     steps:
-      - checkout
+      # The scanner runs git blame, which fails on the missing blobs of the
+      # default blobless clone.
+      - checkout:
+          method: full
       - sonarcloud/scan
 
   # ---------------------------------------------------------------------------
