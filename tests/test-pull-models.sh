@@ -34,12 +34,12 @@ picks() {
 
 # expect ACCEL VRAM_GB TOTAL_RAM_GB "category=tag ..." (sorted by category)
 expect() {
-    local got
-    got="$(picks "$1" "$2" "$3")"
-    if [[ "${got}" == "$4" ]]; then
-        printf 'ok    %-5s vram=%-3s ram=%-3s\n' "$1" "$2" "$3"
+    local accel="$1" vram="$2" ram="$3" want="$4" got
+    got="$(picks "${accel}" "${vram}" "${ram}")"
+    if [[ "${got}" == "${want}" ]]; then
+        printf 'ok    %-5s vram=%-3s ram=%-3s\n' "${accel}" "${vram}" "${ram}"
     else
-        printf 'FAIL  %-5s vram=%-3s ram=%-3s\n  want: %s\n  got:  %s\n' "$1" "$2" "$3" "$4" "${got}"
+        printf 'FAIL  %-5s vram=%-3s ram=%-3s\n  want: %s\n  got:  %s\n' "${accel}" "${vram}" "${ram}" "${want}" "${got}"
         rc=1
     fi
 }
