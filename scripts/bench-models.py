@@ -129,22 +129,30 @@ def bench(api, model, args):
     if args.container:
         res["ram_gb"] = anon_gb(args.container) - base
 
-    r, err = api.chat(model, args.ctx, [{"role": "user", "content": "What is the weather in Lyon right now?"}],
-                      tools=TOOLS, predict=128)
-    calls = [] if err else ((r.get("message") or {}).get("tool_calls") or [])
-    res["tools"] = "ok" if any(c["function"]["name"] == "get_weather" for c in calls) else (
-        "error" if err else "no call")
-
+    res["tools"] = check_tools(api, model, args.ctx)
     if args.vision:
-        image = base64.b64encode(png_red_square()).decode()
-        r, err = api.chat(model, args.ctx, [{"role": "user", "images": [image],
-                                             "content": "What color is the square? Answer with one word."}],
-                          predict=16)
-        answer = "" if err else (r.get("message") or {}).get("content", "")
-        res["vision"] = "ok" if "red" in answer.lower() else "wrong"
+        res["vision"] = check_vision(api, model, args.ctx)
 
     api.unload(model)
     return res
+
+
+def check_tools(api, model, ctx):
+    r, err = api.chat(model, ctx, [{"role": "user", "content": "What is the weather in Lyon right now?"}],
+                      tools=TOOLS, predict=128)
+    if err:
+        return "error"
+    calls = (r.get("message") or {}).get("tool_calls") or []
+    return "ok" if any(c["function"]["name"] == "get_weather" for c in calls) else "no call"
+
+
+def check_vision(api, model, ctx):
+    image = base64.b64encode(png_red_square()).decode()
+    r, err = api.chat(model, ctx, [{"role": "user", "images": [image],
+                                    "content": "What color is the square? Answer with one word."}],
+                      predict=16)
+    answer = "" if err else (r.get("message") or {}).get("content", "")
+    return "ok" if "red" in answer.lower() else "wrong"
 
 
 def main():
