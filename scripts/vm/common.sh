@@ -93,9 +93,10 @@ vm_stop() {
 
 # Stops VM $1 if running, without loading its configuration.
 stop_by_name() {
-    local pid_file="${VM_DIR}/qemu-$1.pid"
+    local name="$1"
+    local pid_file="${VM_DIR}/qemu-${name}.pid"
     if [[ -f "${pid_file}" ]] && kill -0 "$(cat "${pid_file}")" 2>/dev/null; then
-        info "Stopping VM '$1'..."
+        info "Stopping VM '${name}'..."
         kill "$(cat "${pid_file}")"
         rm -f "${pid_file}"
     fi
@@ -168,10 +169,11 @@ find_iso_tool() {
 
 # Packs user-data $1 and meta-data $2 into SEED_ISO.
 make_seed_iso() {
+    local userdata="$1" metadata="$2"
     local iso=("${ISO_TOOL}")
     [[ "${ISO_TOOL}" == xorriso ]] && iso+=(-as mkisofs)
     "${iso[@]}" -output "${SEED_ISO}" -volid cidata -joliet -rock \
-        -graft-points "user-data=$1" "meta-data=$2" 2>/dev/null
+        -graft-points "user-data=${userdata}" "meta-data=${metadata}" 2>/dev/null
 }
 
 # Prints the first of the user's SSH public keys, or nothing.

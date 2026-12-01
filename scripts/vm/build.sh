@@ -25,6 +25,7 @@ find_base_image() {
             image_name="debian-${DEBIAN_VERSION}-generic-amd64.qcow2"
             info "Using Debian ${DEBIAN_VERSION} Cloud image: ${image_name}"
             ;;
+        *) ;;
     esac
     VM_IMAGE="${VM_DIR}/${image_name}"
 }
@@ -62,6 +63,7 @@ build_ssh_pub_key() {
 
 # Writes the provisioning user-data $1 and meta-data $2.
 write_build_seed() {
+    local userdata="$1" metadata="$2"
     local ssh_pub_key; ssh_pub_key="$(build_ssh_pub_key)"
     {
         echo "#cloud-config"
@@ -83,8 +85,8 @@ power_state:
   delay: 0
   message: "llm-companion setup complete — rebooting to start service"
 YAML
-    } > "$1"
-    cat > "$2" << YAML
+    } > "${userdata}"
+    cat > "${metadata}" << YAML
 instance-id: llm-companion-build-$(date +%s)
 local-hostname: llm-companion-build
 YAML
