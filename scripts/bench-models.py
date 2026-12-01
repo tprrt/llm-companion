@@ -92,10 +92,20 @@ class Ollama:
         return self.post("/api/chat", body)
 
 
-def anon_gb(container):
+def container_id(name):
+    """ID of the running container NAME, so that podman exec gets a value from podman itself."""
+    out = subprocess.run(["podman", "ps", "--format", "{{.ID}} {{.Names}}"],
+                         capture_output=True, text=True, check=True).stdout
+    for line in out.splitlines():
+        cid, names = line.split(" ", 1)
+        if name in names.split(","):
+            return cid
+    sys.exit(f"no running container named {name!r}")
+
+
+def anon_gb(cid):
     """Anonymous memory of the container's cgroup: weights plus KV cache and buffers."""
-    # "--" so that a name starting with '-' is not parsed as an option.
-    out = subprocess.run(["podman", "exec", "--", container, "cat", "/sys/fs/cgroup/memory.stat"],
+    out = subprocess.run(["podman", "exec", cid, "cat", "/sys/fs/cgroup/memory.stat"],
                          capture_output=True, text=True, check=True).stdout
     for line in out.splitlines():
         key, value = line.split()
@@ -104,10 +114,10 @@ def anon_gb(container):
     return float("nan")
 
 
-def bench(api, model, args):
+def bench(api, model, args, cid):
     res = {"model": model}
     api.unload(model)
-    base = anon_gb(args.container) if args.container else None
+    base = anon_gb(cid) if cid else None
 
     r, err = api.chat(model, args.ctx, [{"role": "user", "content": "Say OK."}], predict=8)
     if err:
@@ -127,8 +137,8 @@ def bench(api, model, args):
     res["prompt_tokens"] = r["prompt_eval_count"]
     res["prompt_tps"] = statistics.median(prompt_tps)
     res["gen_tps"] = statistics.median(gen_tps)
-    if args.container:
-        res["ram_gb"] = anon_gb(args.container) - base
+    if cid:
+        res["ram_gb"] = anon_gb(cid) - base
 
     res["tools"] = check_tools(api, model, args.ctx)
     if args.vision:
@@ -168,12 +178,13 @@ def main():
     args = parser.parse_args()
 
     api = Ollama(args.url)
+    cid = container_id(args.container) if args.container else None
     if not args.json:
         print(f"{'model':28} {'prompt t/s':>10} {'gen t/s':>8} {'load s':>7} "
               f"{'RAM GB':>7} {'tools':>8} {'vision':>7}")
     failed = False
     for model in args.models:
-        res = bench(api, model, args)
+        res = bench(api, model, args, cid)
         failed |= "error" in res
         if args.json:
             print(json.dumps(res), flush=True)
