@@ -8,6 +8,7 @@
 
 # Writes the run user-data $1 and meta-data $2.
 write_start_seed() {
+    local userdata="$1" metadata="$2"
     local key; key="$(user_ssh_pub_key)"
     if [[ -z "${key}" ]]; then
         [[ -f "${VM_SSH_KEY}.pub" ]] || die "No SSH key found. Run './vm.sh build --name ${NAME}' to regenerate."
@@ -27,8 +28,8 @@ bootcmd:
   - [/bin/sh, -c, "echo 'llm-companion' > /etc/hostname"]
   - [/usr/bin/hostname, llm-companion]
 YAML
-    } > "$1"
-    cat > "$2" << YAML
+    } > "${userdata}"
+    cat > "${metadata}" << YAML
 instance-id: llm-companion-run-$(date +%s)
 local-hostname: llm-companion
 YAML
