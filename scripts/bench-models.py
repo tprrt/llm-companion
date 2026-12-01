@@ -19,7 +19,6 @@ run it inside the pod (podman exec) or against a separate Ollama instance.
 import argparse
 import base64
 import json
-import re
 import statistics
 import struct
 import subprocess
@@ -93,16 +92,10 @@ class Ollama:
         return self.post("/api/chat", body)
 
 
-def container_name(value):
-    """A podman container name; a leading '-' would be parsed by podman exec as an option."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value):
-        raise argparse.ArgumentTypeError(f"invalid container name: {value!r}")
-    return value
-
-
 def anon_gb(container):
     """Anonymous memory of the container's cgroup: weights plus KV cache and buffers."""
-    out = subprocess.run(["podman", "exec", container, "cat", "/sys/fs/cgroup/memory.stat"],
+    # "--" so that a name starting with '-' is not parsed as an option.
+    out = subprocess.run(["podman", "exec", "--", container, "cat", "/sys/fs/cgroup/memory.stat"],
                          capture_output=True, text=True, check=True).stdout
     for line in out.splitlines():
         key, value = line.split()
@@ -170,7 +163,7 @@ def main():
     parser.add_argument("--ctx", type=int, default=4096, help="num_ctx for every request")
     parser.add_argument("--runs", type=int, default=3, help="measured runs per model (median)")
     parser.add_argument("--vision", action="store_true", help="also check image input")
-    parser.add_argument("--container", type=container_name, help="Ollama container name, to measure resident memory")
+    parser.add_argument("--container", help="Ollama container name, to measure resident memory")
     parser.add_argument("--json", action="store_true", help="print one JSON object per model")
     args = parser.parse_args()
 
