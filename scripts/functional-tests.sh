@@ -256,56 +256,34 @@ else:
     fi
 }
 
+# expect_401 NAME URL [TOKEN]: GET URL, with TOKEN as Bearer token when
+# given (even empty), and check that it is rejected.
+expect_401() {
+    local name="$1" url="$2" code
+    local -a cmd=(curl "${TLS_OPTS[@]}" -s --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}')
+    if [[ $# -gt 2 ]]; then
+        code=$(printf 'header = "Authorization: Bearer %s"\n' "$3" | "${cmd[@]}" -K - "${url}" 2>/dev/null)
+    else
+        code=$("${cmd[@]}" "${url}" 2>/dev/null)
+    fi
+    if [[ "${code}" == "401" ]]; then
+        ok "${name} (HTTP ${code})"
+    else
+        fail "${name}" "Expected HTTP 401, got HTTP ${code:-<no response>}"
+    fi
+}
+
 step_auth() {
     printf '%b── Auth enforcement ────────────────────────────────%b\n' "${CYAN}" "${NC}"
 
-    local code
-    code=$(curl "${TLS_OPTS[@]}" -s --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' \
-        "${BASE_URL}/ollama/api/tags" 2>/dev/null)
-    if [[ "${code}" == "401" ]]; then
-        ok "Auth — no Authorization header rejected (HTTP ${code})"
-    else
-        fail "Auth — no Authorization header rejected" "Expected HTTP 401, got HTTP ${code:-<no response>}"
-    fi
-
-    code=$(printf 'header = "Authorization: Bearer wrong-token"\n' \
-        | curl "${TLS_OPTS[@]}" -s --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' -K - \
-            "${BASE_URL}/ollama/api/tags" 2>/dev/null)
-    if [[ "${code}" == "401" ]]; then
-        ok "Auth — wrong Bearer token rejected (HTTP ${code})"
-    else
-        fail "Auth — wrong Bearer token rejected" "Expected HTTP 401, got HTTP ${code:-<no response>}"
-    fi
-
+    expect_401 "Auth — no Authorization header rejected" "${BASE_URL}/ollama/api/tags"
+    expect_401 "Auth — wrong Bearer token rejected" "${BASE_URL}/ollama/api/tags" wrong-token
     # An empty entry in Caddy's OLLAMA_KEYS would let an empty token through.
-    code=$(printf 'header = "Authorization: Bearer "\n' \
-        | curl "${TLS_OPTS[@]}" -s --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' -K - \
-            "${BASE_URL}/ollama/api/tags" 2>/dev/null)
-    if [[ "${code}" == "401" ]]; then
-        ok "Auth — empty Bearer token rejected (HTTP ${code})"
-    else
-        fail "Auth — empty Bearer token rejected" "Expected HTTP 401, got HTTP ${code:-<no response>}"
-    fi
-
+    expect_401 "Auth — empty Bearer token rejected" "${BASE_URL}/ollama/api/tags" ""
     # The SearXNG route checks its own keys (SEARXNG_KEYS): same empty token
     # check, and the Ollama key must not open it.
-    code=$(printf 'header = "Authorization: Bearer "\n' \
-        | curl "${TLS_OPTS[@]}" -s --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' -K - \
-            "${BASE_URL}/searxng/" 2>/dev/null)
-    if [[ "${code}" == "401" ]]; then
-        ok "Auth — empty Bearer token rejected by SearXNG (HTTP ${code})"
-    else
-        fail "Auth — empty Bearer token rejected by SearXNG" "Expected HTTP 401, got HTTP ${code:-<no response>}"
-    fi
-
-    code=$(printf 'header = "Authorization: Bearer %s"\n' "${OLLAMA_API_KEY}" \
-        | curl "${TLS_OPTS[@]}" -s --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' -K - \
-            "${BASE_URL}/searxng/" 2>/dev/null)
-    if [[ "${code}" == "401" ]]; then
-        ok "Auth — Ollama key rejected by SearXNG (HTTP ${code})"
-    else
-        fail "Auth — Ollama key rejected by SearXNG" "Expected HTTP 401, got HTTP ${code:-<no response>}"
-    fi
+    expect_401 "Auth — empty Bearer token rejected by SearXNG" "${BASE_URL}/searxng/" ""
+    expect_401 "Auth — Ollama key rejected by SearXNG" "${BASE_URL}/searxng/" "${OLLAMA_API_KEY}"
 }
 
 step_auth
