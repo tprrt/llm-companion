@@ -628,11 +628,13 @@ a list that would drop its own SSH connection.
 
 Outbound connections, from the host and the containers alike, are refused
 except DNS, HTTP, HTTPS, NTP, DHCP and ICMP. List the other ports the host
-needs, such as git over SSH or NFS:
+needs, such as git over SSH, NFS, or a VPN the host dials out to
+(WireGuard, Tailscale); without the VPN's port, the VPN breaks at the next
+reboot, and SSH over it with it:
 
 .. code-block:: yaml
 
-   llm_egress_ports: ["22/tcp", "2049/tcp"]
+   llm_egress_ports: ["22/tcp", "2049/tcp", "51820/udp"]
 
 Each source address (each /56 for IPv6) may keep ``llm_web_conn_limit``
 connections (64) open to port 443 and open ``llm_web_rate_limit`` (120)

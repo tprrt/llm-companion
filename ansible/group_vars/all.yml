@@ -24,8 +24,10 @@ llm_ssh_allowed_networks:
   - fe80::/10
 
 # Outbound connections are refused except DNS, HTTP, HTTPS, NTP, DHCP and
-# ICMP. Extra ports as "port/proto", e.g. ["22/tcp"] for git over SSH or
-# ["2049/tcp"] for NFS.
+# ICMP. Extra ports as "port/proto", e.g. ["22/tcp"] for git over SSH,
+# ["2049/tcp"] for NFS, or a VPN the host dials out to: ["51820/udp"] for
+# WireGuard, ["41641/udp"] for Tailscale. Without it, the VPN breaks at the
+# next reboot, and with it any SSH access over the VPN.
 llm_egress_ports: []
 
 # Per-source limits on port 443, beyond which new connections are
