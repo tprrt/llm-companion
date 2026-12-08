@@ -8,8 +8,8 @@
 # check-services.sh only proves each service is *up* (container health +
 # HTTP 200 through Caddy). This script proves each service actually works:
 # real inference through Ollama, a real search through SearXNG, real auth
-# enforcement at the Caddy layer, and real Ollama connectivity from inside
-# the Open WebUI container.
+# enforcement at the Caddy layer, real Ollama connectivity from inside
+# the Open WebUI container and, with TLS on, the post-quantum key exchange.
 #
 # Self-contained: no sourcing, no sibling-file dependency, so it can run
 # directly on a deployed host or be piped over ssh to one that doesn't have
@@ -286,6 +286,27 @@ step_auth() {
     expect_401 "Auth — Ollama key rejected by SearXNG" "${BASE_URL}/searxng/" "${OLLAMA_API_KEY}"
 }
 
+# With TLS on, clients that support it must get the hybrid post-quantum
+# key exchange. Needs OpenSSL 3.5 or later on this host.
+step_tls() {
+    [[ "${BASE_URL}" == https://* ]] || return 0
+    printf '%b── TLS key exchange ────────────────────────────────%b\n' "${CYAN}" "${NC}"
+
+    local name="TLS — X25519MLKEM768 negotiated" out
+    if ! command -v openssl >/dev/null; then
+        fail "${name}" "openssl not found."
+        return
+    fi
+    out=$(timeout 10 openssl s_client -connect localhost:8080 -servername localhost \
+        -groups X25519MLKEM768 </dev/null 2>&1)
+    if grep -q '^Negotiated TLS1.3 group: X25519MLKEM768$' <<< "${out}"; then
+        ok "${name}"
+    else
+        fail "${name}" "$(grep -m1 -iE 'error|alert' <<< "${out}" || echo "no TLS 1.3 group reported")"
+    fi
+}
+
+step_tls
 step_auth
 step_open_webui
 step_searxng
