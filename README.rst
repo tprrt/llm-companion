@@ -1046,13 +1046,8 @@ start within the unit's 300 s start timeout:
    podman pull docker.io/pgvector/pgvector:0.8.7-pg18-trixie
    podman pull ghcr.io/techarohq/anubis:v1.28.2
 
-``AutoUpdate=registry`` in ``kube/llm-companion.kube`` also enables automatic updates via:
-
-.. code-block:: bash
-
-   podman auto-update   # manual trigger
-   # Or install the systemd timer:
-   systemctl --user enable --now podman-auto-update.timer
+Images change only when a commit bumps these versions; there are no
+automatic updates.
 
 ----
 
