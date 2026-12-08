@@ -9,10 +9,10 @@
 # fill a set. When a set is full anyway, its rule no longer matches: the
 # global limits at the end still apply.
 #
-# Port 443 is redirected to the web port, from llm_allowed_networks only
-# when set: firewalld accepts any redirected connection without checking
-# its zone. Other connections to the web port are dropped, except from the
-# host itself.
+# Port 443 of the host's own addresses is redirected to the web port, from
+# llm_allowed_networks only when set: firewalld accepts any redirected
+# connection without checking its zone. Other connections to the web port
+# are dropped, except from the host itself.
 
 table inet llm_companion
 delete table inet llm_companion
@@ -28,15 +28,15 @@ table inet llm_companion {
 	chain prerouting {
 		type nat hook prerouting priority dstnat; policy accept;
 {% if llm_allowed_networks | length == 0 %}
-		tcp dport 443 redirect to :{{ llm_web_port }}
+		fib daddr type local tcp dport 443 redirect to :{{ llm_web_port }}
 {% else %}
 {% set nets4 = llm_allowed_networks | reject('search', ':') | list %}
 {% set nets6 = llm_allowed_networks | select('search', ':') | list %}
 {% if nets4 %}
-		ip saddr { {{ nets4 | join(', ') }} } tcp dport 443 redirect to :{{ llm_web_port }}
+		ip saddr { {{ nets4 | join(', ') }} } fib daddr type local tcp dport 443 redirect to :{{ llm_web_port }}
 {% endif %}
 {% if nets6 %}
-		ip6 saddr { {{ nets6 | join(', ') }} } tcp dport 443 redirect to :{{ llm_web_port }}
+		ip6 saddr { {{ nets6 | join(', ') }} } fib daddr type local tcp dport 443 redirect to :{{ llm_web_port }}
 {% endif %}
 {% endif %}
 	}
