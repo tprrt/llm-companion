@@ -172,6 +172,18 @@
   when: ansible_facts['os_family'] == "Debian"
   register: firewall_ufw_defaults
 
+# ufw's IPv6 rules let ICMP out, its IPv4 rules do not: with outbound
+# connections rejected by default, ping would fail.
+- name: Allow outbound IPv4 ICMP through ufw (Debian)
+  ansible.builtin.blockinfile:
+    path: /etc/ufw/before.rules
+    insertafter: '^-A ufw-before-output -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT$'
+    marker: "# {mark} llm-companion: outbound ICMP"
+    block: "-A ufw-before-output -p icmp -j ACCEPT"
+  become: true
+  when: ansible_facts['os_family'] == "Debian"
+  register: firewall_ufw_icmp
+
 # Open to every source when llm_allowed_networks is empty, otherwise one
 # rule per allowed network.
 - name: Open web port to every source through ufw (Debian)
@@ -236,12 +248,12 @@
   when: "ansible_facts['os_family'] == 'Debian' and 'Status: active' not in firewall_ufw_status_check.stdout"
   changed_when: true
 
-- name: Reload ufw to apply the default policies (Debian)
+- name: Reload ufw to apply the default policies and the ICMP rule (Debian)
   ansible.builtin.command:
     cmd: ufw reload
   become: true
   when: >-
-    ansible_facts['os_family'] == 'Debian' and firewall_ufw_defaults.changed and
+    ansible_facts['os_family'] == 'Debian' and (firewall_ufw_defaults.changed or firewall_ufw_icmp.changed) and
     'Status: active' in firewall_ufw_status_check.stdout
   changed_when: true
 
