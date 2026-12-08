@@ -35,6 +35,10 @@ Wants=network-online.target
 # Path where Ansible renders stack.yml (the Kubernetes Pod manifest).
 Yaml=%h/.config/containers/systemd/stack.yml
 
+# pasta keeps the client address of published ports, which Caddy logs and
+# passes to Anubis. The default rootless bridge replaces it with its own.
+Network=pasta
+
 # Auto-update images when new versions are available via the registry.
 # No effect on the ollama container: localhost/ollama-cpu:latest is built
 # locally and never pushed, so it has no registry to check — re-run the
