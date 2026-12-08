@@ -15,6 +15,17 @@
     quiet: true
   loop: "{{ llm_egress_ports }}"
 
+# Let's Encrypt validates llm_public_hostname from addresses no list can
+# name: the redirect from port 443 must be open to every source.
+- name: Check llm_allowed_networks is empty with llm_public_hostname
+  ansible.builtin.assert:
+    that: llm_allowed_networks | length == 0
+    fail_msg: >-
+      llm_public_hostname needs port 443 open to every source for Let's
+      Encrypt: empty llm_allowed_networks, or drop llm_public_hostname.
+    quiet: true
+  when: llm_public_hostname | length > 0
+
 # SSH is only accepted from llm_ssh_allowed_networks: stop before cutting off
 # the session this playbook runs through.
 - name: Check this SSH session comes from llm_ssh_allowed_networks

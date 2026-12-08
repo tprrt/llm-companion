@@ -43,6 +43,14 @@
     quiet: true
   when: llm_public_hostname | length > 0
 
+# Caddy refuses two sites for the same name and port.
+- name: Check llm_public_hostname is not in llm_tls_hostnames
+  ansible.builtin.assert:
+    that: llm_public_hostname not in llm_tls_hostnames
+    fail_msg: "llm_public_hostname '{{ llm_public_hostname }}' is also in llm_tls_hostnames: remove it there"
+    quiet: true
+  when: llm_public_hostname | length > 0
+
 # Rendered on the control node for ollama_build_target, always as stack.yml
 # so the Quadlet unit stays the same.
 - name: Render stack manifest to ~/.config/containers/systemd/

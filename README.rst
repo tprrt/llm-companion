@@ -666,10 +666,9 @@ Caddy gets a Let's Encrypt certificate for that name through the TLS-ALPN
 challenge, which arrives on port 443; port 80 stays closed. LAN, VPN and
 internet clients all use ``https://llm.example.org/``: on the LAN, the name
 must resolve to the host's LAN address (local DNS) or the router must loop
-connections to its public address back (NAT loopback). With
-``llm_allowed_networks`` set, port 443 is open to those networks only,
-which shuts out the internet, and Let's Encrypt with it, unless the list
-covers it.
+connections to its public address back (NAT loopback).
+``llm_allowed_networks`` must stay empty: Let's Encrypt validates the name
+from addresses no list can name, so the playbook refuses the combination.
 
 Keep Anubis on, and give each API client its own key (see
 `Per-client keys`_), so that a leaked key can be revoked alone.
@@ -701,7 +700,7 @@ client trust it:
 
 Browsers may need the certificate imported into their own store. Then use
 e.g. ``"baseURL": "https://llm.lan/ollama/v1"`` in ``opencode.json``. Both
-variables can be set together.
+variables can be set together, with different names.
 
 Anubis
 ^^^^^^

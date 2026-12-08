@@ -8,7 +8,8 @@
 llm_web_port: 8080
 
 # Networks allowed to reach port 443, as IP addresses or CIDR blocks, e.g.
-# ["192.168.1.0/24", "100.64.0.0/10"]. Empty opens the port to every source.
+# ["192.168.1.0/24", "100.64.0.0/10"]. Empty opens the port to every source;
+# llm_public_hostname requires it empty, for Let's Encrypt.
 # Every other inbound connection is dropped, except SSH from the networks below.
 llm_allowed_networks: []
 
