@@ -26,6 +26,13 @@ llm_ssh_allowed_networks:
 # ["2049/tcp"] for NFS.
 llm_egress_ports: []
 
+# Per-source limits on the web port, beyond which new connections are
+# dropped: open connections, and new connections per minute. IPv6 sources
+# count by /56. SSH takes 10 new connections per minute per source. Global
+# limits of 64 times the open and 10 times the new connections back them up.
+llm_web_conn_limit: 64
+llm_web_rate_limit: 120
+
 # Clients with their own keys in ~/.config/ollama/clients/<name>.env;
 # removing one revokes them. e.g. [{name: laptop}, {name: phone, searxng: true}]
 llm_clients: []

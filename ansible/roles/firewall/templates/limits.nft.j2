@@ -1,0 +1,36 @@
+#!/usr/sbin/nft -f
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+# {{ ansible_managed }}
+#
+# Per-source limits on new connections to the web port and SSH, applied next
+# to the firewalld or ufw rules: neither can limit per source. IPv6 sources
+# are counted by /56, a usual home allocation, so that one allocation cannot
+# fill a set. When a set is full anyway, its rule no longer matches: the
+# global limits at the end still apply.
+
+table inet llm_companion
+delete table inet llm_companion
+
+table inet llm_companion {
+	set web_conn4 { type ipv4_addr; size 65536; flags dynamic; }
+	set web_conn6 { type ipv6_addr; size 65536; flags dynamic; }
+	set web_rate4 { type ipv4_addr; size 65536; flags dynamic,timeout; timeout 1m; }
+	set web_rate6 { type ipv6_addr; size 65536; flags dynamic,timeout; timeout 1m; }
+	set ssh_rate4 { type ipv4_addr; size 65536; flags dynamic,timeout; timeout 1m; }
+	set ssh_rate6 { type ipv6_addr; size 65536; flags dynamic,timeout; timeout 1m; }
+
+	chain input {
+		type filter hook input priority filter - 5; policy accept;
+		iifname "lo" accept
+		tcp dport {{ llm_web_port }} ct state new add @web_conn4 { ip saddr ct count over {{ llm_web_conn_limit }} } drop
+		tcp dport {{ llm_web_port }} ct state new add @web_conn6 { ip6 saddr & ffff:ffff:ffff:ff00:: ct count over {{ llm_web_conn_limit }} } drop
+		tcp dport {{ llm_web_port }} ct state new add @web_rate4 { ip saddr limit rate over {{ llm_web_rate_limit }}/minute burst {{ llm_web_rate_limit }} packets } drop
+		tcp dport {{ llm_web_port }} ct state new add @web_rate6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over {{ llm_web_rate_limit }}/minute burst {{ llm_web_rate_limit }} packets } drop
+		tcp dport 22 ct state new add @ssh_rate4 { ip saddr limit rate over 10/minute burst 5 packets } drop
+		tcp dport 22 ct state new add @ssh_rate6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over 10/minute burst 5 packets } drop
+		tcp dport {{ llm_web_port }} ct state new ct count over {{ llm_web_conn_limit * 64 }} drop
+		tcp dport {{ llm_web_port }} ct state new limit rate over {{ llm_web_rate_limit * 10 }}/minute burst {{ llm_web_rate_limit * 10 }} packets drop
+		tcp dport 22 ct state new limit rate over 60/minute burst 20 packets drop
+	}
+}

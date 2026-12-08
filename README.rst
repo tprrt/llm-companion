@@ -625,6 +625,16 @@ needs, such as git over SSH or NFS:
 
    llm_egress_ports: ["22/tcp", "2049/tcp"]
 
+Each source address (each /56 for IPv6) may keep ``llm_web_conn_limit``
+connections (64) open to the web port and open ``llm_web_rate_limit`` (120)
+new ones a minute, and 10 new SSH connections a minute; further connection
+attempts are dropped. Global limits, 64 times the open and 10 times the new
+connections, apply when a flood from many sources fills the per-source
+tables. The ``llm-companion-limits`` service loads these rules as an
+nftables table next to firewalld or ufw. They slow down scrapers and floods
+from a few sources; a flood that fills the uplink has to be stopped
+upstream, by the provider or a filtering proxy.
+
 Enable HTTPS
 ^^^^^^^^^^^^
 

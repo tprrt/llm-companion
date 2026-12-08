@@ -244,3 +244,48 @@
     ansible_facts['os_family'] == 'Debian' and firewall_ufw_defaults.changed and
     'Status: active' in firewall_ufw_status_check.stdout
   changed_when: true
+
+# ── Per-source connection limits (both families) ─────────────────────────────
+- name: Install nftables
+  ansible.builtin.package:
+    name: nftables
+    state: present
+  become: true
+
+- name: Create /etc/llm-companion
+  ansible.builtin.file:
+    path: /etc/llm-companion
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Write the per-source connection limits
+  ansible.builtin.template:
+    src: limits.nft.j2
+    dest: /etc/llm-companion/limits.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: nft -c -f %s
+  become: true
+  register: firewall_limits
+
+- name: Install the llm-companion-limits service
+  ansible.builtin.copy:
+    src: llm-companion-limits.service
+    dest: /etc/systemd/system/llm-companion-limits.service
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  register: firewall_limits_unit
+
+- name: Enable and load the per-source connection limits
+  ansible.builtin.systemd:
+    name: llm-companion-limits
+    enabled: true
+    daemon_reload: "{{ firewall_limits_unit.changed }}"
+    state: "{{ 'restarted' if firewall_limits.changed or firewall_limits_unit.changed else 'started' }}"
+  become: true

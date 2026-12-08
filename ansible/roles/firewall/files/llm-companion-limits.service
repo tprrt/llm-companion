@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+[Unit]
+Description=llm-companion per-source connection limits
+After=firewalld.service ufw.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/llm-companion/limits.nft
+ExecStop=/usr/sbin/nft delete table inet llm_companion
+
+[Install]
+WantedBy=multi-user.target
