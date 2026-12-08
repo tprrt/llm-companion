@@ -10,16 +10,14 @@
 
 - name: Install check-services.sh to ~/.local/bin/
   ansible.builtin.copy:
-    src: "{{ llm_project_dir }}/scripts/check-services.sh"
+    src: "{{ llm_repo_dir }}/scripts/check-services.sh"
     dest: "{{ ansible_facts['user_dir'] }}/.local/bin/check-services.sh"
-    remote_src: true
     mode: "0755" # NOSONAR — executable script in ~/.local/bin; world-read+execute is intentional
 
 - name: Install pull-models.sh to ~/.local/bin/
   ansible.builtin.copy:
-    src: "{{ llm_project_dir }}/scripts/pull-models.sh"
+    src: "{{ llm_repo_dir }}/scripts/pull-models.sh"
     dest: "{{ ansible_facts['user_dir'] }}/.local/bin/pull-models.sh"
-    remote_src: true
     mode: "0755" # NOSONAR — executable script in ~/.local/bin; world-read+execute is intentional
 
 # ── Render stack manifest ─────────────────────────────────────────────────────
@@ -408,9 +406,8 @@
 # ── Quadlet .kube unit ────────────────────────────────────────────────────────
 - name: Copy llm-companion.kube Quadlet unit
   ansible.builtin.copy:
-    src: "{{ llm_project_dir }}/kube/llm-companion.kube"
+    src: "{{ llm_repo_dir }}/kube/llm-companion.kube"
     dest: "{{ ansible_facts['user_dir'] }}/.config/containers/systemd/llm-companion.kube"
-    remote_src: true
     mode: "0644" # NOSONAR — non-sensitive Quadlet unit file; world-readable is intentional
   notify: llm-companion changed
 

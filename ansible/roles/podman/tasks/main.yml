@@ -213,9 +213,22 @@
 # The image is labelled with the checksum of the Dockerfile it was built from,
 # so that bumping the base image in the Dockerfile triggers a rebuild on the
 # next playbook run instead of keeping the old image forever.
+- name: Create the Ollama image build directory
+  ansible.builtin.file:
+    path: "{{ podman_build_dir }}"
+    state: directory
+    mode: "0755" # NOSONAR — holds only the public Dockerfile
+
+# The Dockerfile copies nothing in: it is the whole build context.
+- name: Copy the Dockerfile to the build directory
+  ansible.builtin.copy:
+    src: "{{ llm_repo_dir }}/Dockerfile"
+    dest: "{{ podman_build_dir }}/Dockerfile"
+    mode: "0644" # NOSONAR — public build recipe
+
 - name: Checksum the Dockerfile
   ansible.builtin.stat:
-    path: "{{ llm_project_dir }}/Dockerfile"
+    path: "{{ podman_build_dir }}/Dockerfile"
     checksum_algorithm: sha256
   register: podman_dockerfile_stat
 
@@ -231,7 +244,7 @@
     cmd: >-
       podman build --target {{ ollama_build_target }}
       --label llm-companion.dockerfile-sha256={{ podman_dockerfile_stat.stat.checksum }}
-      -t {{ ollama_image_tag }} {{ llm_project_dir }}
+      -t {{ ollama_image_tag }} {{ podman_build_dir }}
   register: podman_ollama_build_result
   changed_when: podman_ollama_build_result.rc == 0
   notify: llm-companion changed
