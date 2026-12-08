@@ -268,10 +268,15 @@ wait_for_ssh() {
 wait_for_service() {
     local timeout=600 interval=10 elapsed=0
     step "Waiting for llm-companion service to become active..."
-    local state running
+    local out state running
     while true; do
+        # One connection per round: the firewall takes 10 new SSH connections
+        # a minute per source, and every host connection comes from 10.0.2.2.
         # shellcheck disable=SC2016
-        state=$(ssh_q 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active llm-companion' 2>/dev/null || true)
+        out=$(ssh_q 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active llm-companion;
+                     podman ps --format "{{.Names}}"' 2>/dev/null || true)
+        state="${out%%$'\n'*}"
+        running="${out#"${state}"}"
         case "${state}" in
             active)
                 info "llm-companion is active."
@@ -285,7 +290,7 @@ wait_for_service() {
                 die "Service failed to start. Run './vm.sh logs' for details."
                 ;;
             *)
-                running=$(ssh_q 'podman ps --format "{{.Names}}"' 2>/dev/null | tr '\n' ' ' || true)
+                running="${running//$'\n'/ }"
                 if [[ -n "${running// /}" ]]; then
                     info "${state:-unknown} — containers up: ${running}"
                 else
