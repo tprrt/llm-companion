@@ -244,6 +244,8 @@ spec:
         limits:
           cpu: 100m
           memory: 128Mi
+      securityContext:
+        allowPrivilegeEscalation: false
       volumeMounts:
         - name: open-webui-data
           mountPath: /app/backend/data
@@ -326,6 +328,7 @@ spec:
 {% endif %}
       securityContext:
         # Drop all capabilities for least-privilege operation.{{ ' CDI injects the\n        # GPU device nodes and libraries; Ollama needs no capability to use them.' if ollama_build_target == 'cuda' else '' }}
+        allowPrivilegeEscalation: false
         capabilities:
           drop:
             - ALL
@@ -464,6 +467,8 @@ spec:
         limits:
           cpu: 500m
           memory: 2Gi
+      securityContext:
+        allowPrivilegeEscalation: false
       volumeMounts:
         - name: open-webui-data
           mountPath: /app/backend/data
@@ -510,9 +515,11 @@ spec:
       # host user (UID 1000) which lacks the effective CAP_SETUID needed by gosu.
       # Running as UID 0 (user-namespace root — not actual system root) gives gosu
       # the capability to call setuid(), after which the process drops back to the
-      # "user" account as intended.
+      # "user" account as intended. No privilege escalation: gosu starts as
+      # root and needs no setuid binary.
       securityContext:
         runAsUser: 0
+        allowPrivilegeEscalation: false
       volumeMounts:
         - name: open-terminal-data
           mountPath: /home/user
@@ -565,6 +572,7 @@ spec:
           cpu: 500m
           memory: 512Mi
       securityContext:
+        allowPrivilegeEscalation: false
         capabilities:
           drop:
             - ALL
@@ -611,6 +619,7 @@ spec:
           cpu: 1000m
           memory: 512Mi
       securityContext:
+        allowPrivilegeEscalation: false
         capabilities:
           drop:
             - ALL
@@ -676,6 +685,7 @@ spec:
       securityContext:
         runAsUser: 999
         runAsGroup: 999
+        allowPrivilegeEscalation: false
         capabilities:
           drop:
             - ALL
@@ -726,6 +736,7 @@ spec:
           cpu: 500m
           memory: 256Mi
       securityContext:
+        allowPrivilegeEscalation: false
         capabilities:
           drop:
             - ALL
@@ -795,6 +806,7 @@ spec:
       # cap_net_bind_service as permitted only, so the binary still runs
       # without it.
       securityContext:
+        allowPrivilegeEscalation: false
         capabilities:
           drop:
             - ALL
