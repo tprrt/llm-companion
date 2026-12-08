@@ -89,6 +89,16 @@ llm_backup_restic_forget: "--keep-daily 7 --keep-weekly 4 --keep-monthly 6"
 # so that a monitor alerts when backups stop.
 llm_backup_ping_url: ""
 
+# ── Health check ─────────────────────────────────────────────────────────────
+# check-services.sh runs every llm_healthcheck_interval; its failures go to
+# the journal (journalctl --user -u llm-companion-healthcheck). When the
+# checks pass, llm_healthcheck_url is requested: a dead-man monitor
+# (healthchecks.io, an Uptime Kuma push monitor) alerts when the requests
+# stop, which also covers a host that is down. Give the monitor a grace time
+# longer than the nightly backup's stop.
+llm_healthcheck_url: ""
+llm_healthcheck_interval: "5min"
+
 # ── Model pulling ────────────────────────────────────────────────────────────
 # Set to true to have Ansible start the stack and pull models automatically.
 # Requires the service to be startable (i.e. not a cloud-init first-boot run).

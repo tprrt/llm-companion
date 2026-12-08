@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+---
+# ── Periodic health check, with an optional dead-man ping ─────────────────────
+# 0600: llm_healthcheck_url carries the monitor's token.
+- name: Install the health check service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ ansible_facts['user_dir'] }}/.config/systemd/user/{{ item }}"
+    mode: "0600"
+  loop:
+    - llm-companion-healthcheck.service
+    - llm-companion-healthcheck.timer
+
+- name: Enable the health check timer
+  ansible.builtin.systemd:
+    name: llm-companion-healthcheck.timer
+    scope: user
+    daemon_reload: true
+    enabled: true
+    state: started

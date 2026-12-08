@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+# {{ ansible_managed }}
+
+[Unit]
+Description=Check the llm-companion services every {{ llm_healthcheck_interval }}
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec={{ llm_healthcheck_interval }}
+
+[Install]
+WantedBy=timers.target

@@ -101,7 +101,7 @@ Directory layout
    │       ├── common/               # Dirs, linger, subuid/subgid
    │       ├── firewall/             # firewalld (Fedora) or ufw (Debian)
    │       ├── podman/               # Install Podman, SELinux boolean, build image
-   │       └── llm_stack/            # Render manifest, secrets, service; backups
+   │       └── llm_stack/            # Render manifest, secrets, service; backups, health check
    │
    ├── caddy/
    │   └── Caddyfile                 # The Caddy config, embedded in the rendered manifest
@@ -1088,6 +1088,17 @@ The restored archives are under ``/tmp/llm-restore`` in the path the backup
 ran from (``~/.cache/llm-companion-backup/``), named without a timestamp;
 restore them as above. Set ``llm_backup_ping_url`` to a dead-man monitor's
 URL to be alerted when backups stop.
+
+Health check
+~~~~~~~~~~~~
+
+A user timer (``llm-companion-healthcheck.timer``) runs
+``check-services.sh`` every 5 minutes; failures are in
+``journalctl --user -u llm-companion-healthcheck``. When the checks pass, it
+requests ``llm_healthcheck_url``, if set: a dead-man monitor such as
+healthchecks.io or an Uptime Kuma push monitor then alerts when the requests
+stop, which also covers a host that is down or offline. Give the monitor a
+grace time longer than the nightly backup's stop.
 
 Open WebUI keeps its settings in its database and reads its environment
 only on first start, so the stack writes the settings it manages into that

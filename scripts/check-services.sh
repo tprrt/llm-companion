@@ -26,6 +26,8 @@
 set -uo pipefail
 
 GREEN='\033[0;32m'; RED='\033[0;31m'; CYAN='\033[0;36m'; NC='\033[0m'
+# https://no-color.org/: the health check timer sets it to keep the journal plain.
+if [[ -n "${NO_COLOR:-}" ]]; then GREEN=''; RED=''; CYAN=''; NC=''; fi
 
 OLLAMA_API_KEY=$(grep -s OLLAMA_API_KEY "$HOME/.config/ollama/api-key.env" | cut -d= -f2- || true)
 SEARXNG_API_KEY=$(grep -s SEARXNG_API_KEY "$HOME/.config/ollama/searxng-api-key.env" | cut -d= -f2- || true)

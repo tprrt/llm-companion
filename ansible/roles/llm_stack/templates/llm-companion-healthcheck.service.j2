@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+# {{ ansible_managed }}
+
+[Unit]
+Description=Check the llm-companion services
+Documentation=https://github.com/tprrt/llm-companion
+
+[Service]
+Type=oneshot
+Environment=NO_COLOR=1
+ExecStart=%h/.local/bin/check-services.sh
+{% if llm_healthcheck_url %}
+# Runs only when the checks pass: the monitor alerts when pings stop. The
+# URL holds the monitor's token: curl reads it on stdin, not in its argv,
+# which other users can see.
+Environment=LLM_HEALTHCHECK_URL={{ llm_healthcheck_url | replace('%', '%%') }}
+ExecStart=/bin/sh -c 'printf "url = \"%%s\"\\n" "$$LLM_HEALTHCHECK_URL" | /usr/bin/curl -fsS --max-time 10 --retry 3 -o /dev/null -K -'
+{% endif %}
