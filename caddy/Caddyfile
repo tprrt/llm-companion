@@ -28,7 +28,7 @@
 		# Forward authenticated requests to Ollama (localhost — shared pod network).
 		reverse_proxy localhost:11434 {
 			# Pass the client's real IP for logging.
-			header_up X-Real-IP {remote_host}
+			header_up X-Real-IP {client_ip}
 			# Strip the Authorization header before forwarding — Ollama
 			# doesn't need it and we don't want it in logs.
 			header_up -Authorization
@@ -49,7 +49,7 @@
 
 		uri strip_prefix /searxng
 		reverse_proxy localhost:8888 {
-			header_up X-Real-IP {remote_host}
+			header_up X-Real-IP {client_ip}
 			header_up -Authorization
 		}
 	}
@@ -60,7 +60,7 @@
 	# forwards to Open WebUI.
 	handle {
 		reverse_proxy {$LLM_WEBUI_UPSTREAM:localhost:3000} {
-			header_up X-Real-IP {remote_host}
+			header_up X-Real-IP {client_ip}
 		}
 	}
 
