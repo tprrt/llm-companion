@@ -573,6 +573,7 @@ spec:
           memory: 512Mi
       securityContext:
         allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
         capabilities:
           drop:
             - ALL
@@ -737,6 +738,7 @@ spec:
           memory: 256Mi
       securityContext:
         allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
         capabilities:
           drop:
             - ALL
@@ -807,6 +809,7 @@ spec:
       # without it.
       securityContext:
         allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
         capabilities:
           drop:
             - ALL
@@ -817,6 +820,9 @@ spec:
           readOnly: true
         - name: caddy-data
           mountPath: /data
+        # Caddy saves its running configuration here.
+        - name: caddy-config
+          mountPath: /config
 
   volumes:
     - name: ollama-models
@@ -850,4 +856,6 @@ spec:
             path: settings.yml
     # Ephemeral cache for SearXNG — no persistence needed across restarts.
     - name: searxng-cache
+      emptyDir: {}
+    - name: caddy-config
       emptyDir: {}
