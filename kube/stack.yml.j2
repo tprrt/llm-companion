@@ -791,11 +791,13 @@ spec:
         limits:
           cpu: 200m
           memory: 256Mi
-      # NOTE: No cap-drop: ALL for Caddy.
-      # Caddy has cap_net_bind_service as a file capability in the image.
-      # Dropping ALL capabilities in a rootless user namespace causes EPERM
-      # when Caddy tries to bind privileged ports (even :8080 on some kernels).
-      # The securityContext block is intentionally omitted here.
+      # Caddy listens on 8080 and needs no capability. The image grants
+      # cap_net_bind_service as permitted only, so the binary still runs
+      # without it.
+      securityContext:
+        capabilities:
+          drop:
+            - ALL
       volumeMounts:
         # Mount the full ConfigMap directory so Caddyfile lands at /etc/caddy/Caddyfile.
         - name: caddyfile
