@@ -597,7 +597,8 @@ The playbook handles everything in order:
 - **common**: creates required directories, enables ``loginctl linger``, sets up subuid/subgid
 - **firewall**: drops every inbound connection except port 8080, open to
   every source or only to ``llm_allowed_networks``, and SSH from
-  ``llm_ssh_allowed_networks`` (firewalld on Fedora, in its own
+  ``llm_ssh_allowed_networks``, and outbound ones except DNS, HTTP(S), NTP,
+  DHCP and ``llm_egress_ports`` (firewalld on Fedora, in its own
   ``llm-companion`` default zone; ufw on Debian)
 - **podman**: installs Podman + buildah, sets SELinux boolean, builds the Ollama image
 - **llm_stack**: renders ``kube/stack.yml.j2`` for the host's GPU, generates API key and secrets, installs and enables the service
@@ -615,6 +616,14 @@ playbook run; an empty list opens the port to every source again.
 SSH is accepted only from private, CGNAT and IPv6 unique and link-local
 networks (``llm_ssh_allowed_networks``). The playbook stops before applying
 a list that would drop its own SSH connection.
+
+Outbound connections, from the host and the containers alike, are refused
+except DNS, HTTP, HTTPS, NTP, DHCP and ICMP. List the other ports the host
+needs, such as git over SSH or NFS:
+
+.. code-block:: yaml
+
+   llm_egress_ports: ["22/tcp", "2049/tcp"]
 
 Enable HTTPS
 ^^^^^^^^^^^^

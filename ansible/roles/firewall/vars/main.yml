@@ -1,9 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
 # SPDX-License-Identifier: GPL-3.0-only
 ---
-# ufw rules for llm_allowed_networks and llm_ssh_allowed_networks, written
-# exactly as `ufw show added` prints them, so existing rules can be compared
-# against these strings.
+# Outbound traffic the host and the stack need: name resolution, packages,
+# images, models and web search over HTTP(S), time, and address leases.
+firewall_egress_services: [dns, http, https, ntp, dhcp, dhcpv6]
+firewall_egress_ufw_ports: ["53", "80/tcp", "443/tcp", "123/udp", "67/udp", "547/udp"]
+
+# ufw rules for llm_allowed_networks, llm_ssh_allowed_networks and outbound
+# traffic, written exactly as `ufw show added` prints them, so existing rules
+# can be compared against these strings.
 firewall_wanted_ufw_rules: >-
   {%- set rules = [] -%}
   {%- for net in llm_allowed_networks -%}
@@ -11,5 +16,8 @@ firewall_wanted_ufw_rules: >-
   {%- endfor -%}
   {%- for net in llm_ssh_allowed_networks -%}
   {%- set _ = rules.append('ufw allow from ' ~ net ~ ' to any port 22 proto tcp') -%}
+  {%- endfor -%}
+  {%- for port in firewall_egress_ufw_ports + llm_egress_ports -%}
+  {%- set _ = rules.append('ufw allow out ' ~ port) -%}
   {%- endfor -%}
   {{ rules }}

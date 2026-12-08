@@ -8,6 +8,13 @@
     quiet: true
   loop: "{{ llm_allowed_networks + llm_ssh_allowed_networks }}"
 
+- name: Check llm_egress_ports entries are port/protocol
+  ansible.builtin.assert:
+    that: item is match('^[0-9]{1,5}(-[0-9]{1,5})?/(tcp|udp)$')
+    fail_msg: "llm_egress_ports: '{{ item }}' is not port/tcp or port/udp"
+    quiet: true
+  loop: "{{ llm_egress_ports }}"
+
 # SSH is only accepted from llm_ssh_allowed_networks: stop before cutting off
 # the session this playbook runs through.
 - name: Check this SSH session comes from llm_ssh_allowed_networks
@@ -67,11 +74,22 @@
   when: ansible_facts['os_family'] == "RedHat"
   register: firewall_zone
 
+- name: Write the llm-companion-egress firewalld policy (RedHat)
+  ansible.builtin.template:
+    src: firewalld-egress.xml.j2
+    dest: /etc/firewalld/policies/llm-companion-egress.xml
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  when: ansible_facts['os_family'] == "RedHat"
+  register: firewall_egress
+
 - name: Check the firewalld configuration (RedHat)
   ansible.builtin.command:
     cmd: firewall-cmd --check-config
   become: true
-  when: ansible_facts['os_family'] == "RedHat" and firewall_zone.changed
+  when: ansible_facts['os_family'] == "RedHat" and (firewall_zone.changed or firewall_egress.changed)
   changed_when: false
 
 - name: Get the firewalld default zone (RedHat)
@@ -122,7 +140,7 @@
   become: true
   when: >-
     ansible_facts['os_family'] == "RedHat" and
-    (firewall_zone.changed or firewall_default_zone.stdout != 'llm-companion')
+    (firewall_zone.changed or firewall_egress.changed or firewall_default_zone.stdout != 'llm-companion')
   changed_when: true
 
 - name: Make llm-companion the firewalld default zone (RedHat)
@@ -141,12 +159,16 @@
   become: true
   when: ansible_facts['os_family'] == "Debian"
 
-- name: Drop inbound connections by default in ufw (Debian)
+# Applied by the reload at the end, once the outbound allow rules exist.
+- name: Drop inbound and reject outbound connections by default in ufw (Debian)
   ansible.builtin.lineinfile:
     path: /etc/default/ufw
-    regexp: '^DEFAULT_INPUT_POLICY='
-    line: 'DEFAULT_INPUT_POLICY="DROP"'
+    regexp: '^{{ item.key }}='
+    line: '{{ item.key }}="{{ item.value }}"'
   become: true
+  loop:
+    - {key: DEFAULT_INPUT_POLICY, value: DROP}
+    - {key: DEFAULT_OUTPUT_POLICY, value: REJECT}
   when: ansible_facts['os_family'] == "Debian"
   register: firewall_ufw_defaults
 
@@ -160,7 +182,7 @@
   register: firewall_ufw_allow_web
   changed_when: "'Rules updated' in firewall_ufw_allow_web.stdout or 'Rule deleted' in firewall_ufw_allow_web.stdout"
 
-- name: Allow the web port and SSH from each allowed network through ufw (Debian)
+- name: Allow the web port and SSH from each allowed network, and outbound traffic, through ufw (Debian)
   ansible.builtin.command:
     argv: "{{ item | split(' ') }}"
   become: true
@@ -193,7 +215,7 @@
   become: true
   loop: >-
     {{ firewall_ufw_rules.stdout_lines
-       | select('match', '^ufw allow from \S+ to any port (' ~ llm_web_port ~ '|22) proto tcp$')
+       | select('match', '^ufw allow (from \S+ to any port (' ~ llm_web_port ~ '|22) proto tcp|out \S+)$')
        | reject('in', firewall_wanted_ufw_rules)
        | list }}
   when: ansible_facts['os_family'] == "Debian"

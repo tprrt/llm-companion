@@ -21,6 +21,11 @@ llm_ssh_allowed_networks:
   - fc00::/7
   - fe80::/10
 
+# Outbound connections are refused except DNS, HTTP, HTTPS, NTP, DHCP and
+# ICMP. Extra ports as "port/proto", e.g. ["22/tcp"] for git over SSH or
+# ["2049/tcp"] for NFS.
+llm_egress_ports: []
+
 # Clients with their own keys in ~/.config/ollama/clients/<name>.env;
 # removing one revokes them. e.g. [{name: laptop}, {name: phone, searxng: true}]
 llm_clients: []
