@@ -5,7 +5,7 @@
 # =============================================================================
 # vm.sh — Manage QEMU/KVM VMs for the llm-companion stack
 #
-# Run as a regular user with sudo access (NOT as root).
+# Run as a regular user (NOT as root) with access to /dev/kvm (kvm group).
 #
 # Usage:
 #   ./vm.sh <subcommand> [OPTIONS]
