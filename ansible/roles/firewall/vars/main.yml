@@ -8,7 +8,7 @@ firewall_egress_ufw_ports: ["53", "80/tcp", "443/tcp", "123/udp", "67/udp", "547
 
 # ufw rules for llm_allowed_networks, llm_ssh_allowed_networks and outbound
 # traffic, written exactly as `ufw show added` prints them, so existing rules
-# can be compared against these strings.
+# can be compared against these strings. ufw writes port ranges with a colon.
 firewall_wanted_ufw_rules: >-
   {%- set rules = [] -%}
   {%- for net in llm_allowed_networks -%}
@@ -18,6 +18,6 @@ firewall_wanted_ufw_rules: >-
   {%- set _ = rules.append('ufw allow from ' ~ net ~ ' to any port 22 proto tcp') -%}
   {%- endfor -%}
   {%- for port in firewall_egress_ufw_ports + llm_egress_ports -%}
-  {%- set _ = rules.append('ufw allow out ' ~ port) -%}
+  {%- set _ = rules.append('ufw allow out ' ~ port | replace('-', ':')) -%}
   {%- endfor -%}
   {{ rules }}
