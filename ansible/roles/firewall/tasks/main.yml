@@ -193,7 +193,7 @@
   become: true
   loop: >-
     {{ firewall_ufw_rules.stdout_lines
-       | select('match', '^ufw allow from \\S+ to any port (' ~ llm_web_port ~ '|22) proto tcp$')
+       | select('match', '^ufw allow from \S+ to any port (' ~ llm_web_port ~ '|22) proto tcp$')
        | reject('in', firewall_wanted_ufw_rules)
        | list }}
   when: ansible_facts['os_family'] == "Debian"
