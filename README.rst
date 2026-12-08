@@ -25,7 +25,7 @@ Stack architecture
 
    LAN / VPN clients (browser, OpenCode)
      │  :8080, plain HTTP or HTTPS (llm_tls_hostnames); firewalld / ufw
-     │  open only this port, optionally only to llm_allowed_networks
+     │  drop every other inbound connection, except SSH from private networks
      ▼
    llm-companion Pod: one network namespace, containers talk over localhost
 
@@ -595,8 +595,10 @@ Run the Ansible playbook
 The playbook handles everything in order:
 
 - **common**: creates required directories, enables ``loginctl linger``, sets up subuid/subgid
-- **firewall**: opens port 8080 (firewalld on Fedora, ufw on Debian), to
-  every source or only to ``llm_allowed_networks``
+- **firewall**: drops every inbound connection except port 8080, open to
+  every source or only to ``llm_allowed_networks``, and SSH from
+  ``llm_ssh_allowed_networks`` (firewalld on Fedora, in its own
+  ``llm-companion`` default zone; ufw on Debian)
 - **podman**: installs Podman + buildah, sets SELinux boolean, builds the Ollama image
 - **llm_stack**: renders ``kube/stack.yml.j2`` for the host's GPU, generates API key and secrets, installs and enables the service
 
@@ -609,6 +611,10 @@ To accept connections only from your LAN or VPN, list the networks in
 
 Networks removed from the list later have their rules removed on the next
 playbook run; an empty list opens the port to every source again.
+
+SSH is accepted only from private, CGNAT and IPv6 unique and link-local
+networks (``llm_ssh_allowed_networks``). The playbook stops before applying
+a list that would drop its own SSH connection.
 
 Enable HTTPS
 ^^^^^^^^^^^^
@@ -1151,12 +1157,15 @@ SSH into the VM and run the pull script directly:
 
 .. code-block:: bash
 
-   sudo firewall-cmd --list-ports        # should show 8080/tcp, unless restricted
-   sudo firewall-cmd --list-rich-rules   # one rule per llm_allowed_networks entry
+   sudo firewall-cmd --get-active-zones  # the interface must be in llm-companion
+   sudo firewall-cmd --zone=llm-companion --list-all   # 8080/tcp, unless restricted
+   sudo ufw status verbose               # Debian
    curl http://localhost:8080/           # verify Caddy responds
 
 If ``llm_allowed_networks`` is set, the client's address must be in one of
-the listed networks.
+the listed networks. An interface that NetworkManager binds to another zone
+keeps that zone's rules: unset its zone with
+``nmcli connection modify <name> connection.zone ""``.
 
 **Slow replies or long reasoning blocks from Qwen3.5, MiMo or LFM3**
 

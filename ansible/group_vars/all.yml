@@ -7,7 +7,19 @@ llm_web_port: 8080
 
 # Networks allowed to reach llm_web_port, as IP addresses or CIDR blocks, e.g.
 # ["192.168.1.0/24", "100.64.0.0/10"]. Empty opens the port to every source.
+# Every other inbound connection is dropped, except SSH from the networks below.
 llm_allowed_networks: []
+
+# Networks allowed to reach SSH: private, CGNAT (e.g. Tailscale) and IPv6
+# unique and link-local ranges. The playbook stops before applying a list
+# that excludes its own SSH connection.
+llm_ssh_allowed_networks:
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 100.64.0.0/10
+  - fc00::/7
+  - fe80::/10
 
 # Clients with their own keys in ~/.config/ollama/clients/<name>.env;
 # removing one revokes them. e.g. [{name: laptop}, {name: phone, searxng: true}]

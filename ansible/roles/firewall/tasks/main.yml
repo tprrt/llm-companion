@@ -1,12 +1,41 @@
 # SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
 # SPDX-License-Identifier: GPL-3.0-only
 ---
-- name: Check llm_allowed_networks entries are IP addresses or CIDR networks
+- name: Check llm_allowed_networks and llm_ssh_allowed_networks entries are IP addresses or CIDR networks
   ansible.builtin.assert:
     that: item is match('^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$')
-    fail_msg: "llm_allowed_networks: '{{ item }}' is not an IP address or CIDR network"
+    fail_msg: "'{{ item }}' is not an IP address or CIDR network"
     quiet: true
-  loop: "{{ llm_allowed_networks }}"
+  loop: "{{ llm_allowed_networks + llm_ssh_allowed_networks }}"
+
+# SSH is only accepted from llm_ssh_allowed_networks: stop before cutting off
+# the session this playbook runs through.
+- name: Check this SSH session comes from llm_ssh_allowed_networks
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import ipaddress, sys
+        addr = ipaddress.ip_address(sys.argv[1])
+        addr = getattr(addr, "ipv4_mapped", None) or addr
+        nets = [ipaddress.ip_network(n, strict=False) for n in sys.argv[2].split(",") if n]
+        sys.exit(not any(addr in net for net in nets))
+      - "{{ ansible_facts['env']['SSH_CLIENT'].split()[0] }}"
+      - "{{ llm_ssh_allowed_networks | join(',') }}"
+  when: ansible_facts['env']['SSH_CLIENT'] is defined
+  register: firewall_ssh_client
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to cut off this SSH session
+  ansible.builtin.assert:
+    that: firewall_ssh_client.rc | default(0) == 0
+    fail_msg: >-
+      SSH from {{ ansible_facts['env']['SSH_CLIENT'].split()[0] }} would be dropped:
+      add its network to llm_ssh_allowed_networks.
+    quiet: true
+  when: ansible_facts['env']['SSH_CLIENT'] is defined
 
 # ── RedHat (Fedora, RHEL, CentOS) — firewalld ────────────────────────────────
 - name: Install firewalld (RedHat)
@@ -24,55 +53,83 @@
   become: true
   when: ansible_facts['os_family'] == "RedHat"
 
-# With llm_allowed_networks empty, the web port is open to every source.
-# Otherwise each network gets a rich rule and the plain port rule is removed.
-# Rich rules for this port whose source is no longer listed are removed too.
-- name: Open web port to every source in firewalld (RedHat)
-  ansible.builtin.command:
-    cmd: firewall-cmd --permanent --{{ 'add' if llm_allowed_networks | length == 0 else 'remove' }}-port={{ llm_web_port }}/tcp
+# The llm-companion zone becomes the default zone, so it applies to every
+# interface not bound to another zone. Distribution zones are left alone:
+# FedoraWorkstation, for one, accepts every port from 1025 up.
+- name: Write the llm-companion firewalld zone (RedHat)
+  ansible.builtin.template:
+    src: firewalld-zone.xml.j2
+    dest: /etc/firewalld/zones/llm-companion.xml
+    owner: root
+    group: root
+    mode: "0644"
   become: true
   when: ansible_facts['os_family'] == "RedHat"
-  register: firewall_port
-  # firewall-cmd warns ALREADY_ENABLED / NOT_ENABLED when nothing changes.
-  changed_when: "'ALREADY_ENABLED' not in firewall_port.stderr + firewall_port.stdout and 'NOT_ENABLED' not in firewall_port.stderr + firewall_port.stdout"
+  register: firewall_zone
 
-- name: List firewalld rich rules (RedHat)
+- name: Check the firewalld configuration (RedHat)
   ansible.builtin.command:
-    cmd: firewall-cmd --permanent --list-rich-rules
+    cmd: firewall-cmd --check-config
   become: true
-  when: ansible_facts['os_family'] == "RedHat"
-  register: firewall_rich_rules
+  when: ansible_facts['os_family'] == "RedHat" and firewall_zone.changed
   changed_when: false
 
-- name: Remove rich rules for sources no longer allowed (RedHat)
+- name: Get the firewalld default zone (RedHat)
   ansible.builtin.command:
-    argv: [firewall-cmd, --permanent, "--remove-rich-rule={{ item }}"]
+    cmd: firewall-cmd --get-default-zone
+  become: true
+  when: ansible_facts['os_family'] == "RedHat"
+  register: firewall_default_zone
+  changed_when: false
+
+# Earlier versions of this role opened the web port in the default zone.
+- name: Remove the web port from the previous default zone (RedHat)
+  ansible.builtin.command:
+    cmd: >-
+      firewall-cmd --permanent --zone={{ firewall_default_zone.stdout }}
+      --remove-port={{ llm_web_port }}/tcp
+  become: true
+  when: ansible_facts['os_family'] == "RedHat" and firewall_default_zone.stdout != 'llm-companion'
+  register: firewall_old_port
+  changed_when: "'NOT_ENABLED' not in firewall_old_port.stderr + firewall_old_port.stdout"
+
+- name: List rich rules of the previous default zone (RedHat)
+  ansible.builtin.command:
+    cmd: firewall-cmd --permanent --zone={{ firewall_default_zone.stdout }} --list-rich-rules
+  become: true
+  when: ansible_facts['os_family'] == "RedHat" and firewall_default_zone.stdout != 'llm-companion'
+  register: firewall_old_rich_rules
+  changed_when: false
+
+- name: Remove web port rich rules from the previous default zone (RedHat)
+  ansible.builtin.command:
+    argv:
+      - firewall-cmd
+      - --permanent
+      - --zone={{ firewall_default_zone.stdout }}
+      - --remove-rich-rule={{ item }}
   become: true
   loop: >-
-    {{ firewall_rich_rules.stdout_lines
+    {{ firewall_old_rich_rules.stdout_lines | default([])
        | select('search', 'port port="' ~ llm_web_port ~ '" protocol="tcp" accept')
-       | reject('in', firewall_wanted_rich_rules)
        | list }}
-  when: ansible_facts['os_family'] == "RedHat"
-  register: firewall_rich_removed
+  when: ansible_facts['os_family'] == "RedHat" and firewall_default_zone.stdout != 'llm-companion'
   changed_when: true
 
-- name: Allow web port from each allowed network in firewalld (RedHat)
-  ansible.builtin.command:
-    argv: [firewall-cmd, --permanent, "--add-rich-rule={{ item }}"]
-  become: true
-  loop: "{{ firewall_wanted_rich_rules }}"
-  when: ansible_facts['os_family'] == "RedHat"
-  register: firewall_rich_added
-  changed_when: "'ALREADY_ENABLED' not in firewall_rich_added.stderr + firewall_rich_added.stdout"
-
-- name: Reload firewalld to apply new rules (RedHat)
+- name: Reload firewalld to apply the new rules (RedHat)
   ansible.builtin.command:
     cmd: firewall-cmd --reload
   become: true
   when: >-
     ansible_facts['os_family'] == "RedHat" and
-    (firewall_port.changed or firewall_rich_removed.changed or firewall_rich_added.changed)
+    (firewall_zone.changed or firewall_default_zone.stdout != 'llm-companion')
+  changed_when: true
+
+- name: Make llm-companion the firewalld default zone (RedHat)
+  ansible.builtin.command:
+    cmd: firewall-cmd --set-default-zone=llm-companion
+  become: true
+  when: ansible_facts['os_family'] == "RedHat" and firewall_default_zone.stdout != 'llm-companion'
   changed_when: true
 
 # ── Debian (Debian, Ubuntu) — ufw ────────────────────────────────────────────
@@ -84,16 +141,17 @@
   become: true
   when: ansible_facts['os_family'] == "Debian"
 
-- name: Allow SSH through ufw (Debian)
-  ansible.builtin.command:
-    cmd: ufw allow 22/tcp
+- name: Drop inbound connections by default in ufw (Debian)
+  ansible.builtin.lineinfile:
+    path: /etc/default/ufw
+    regexp: '^DEFAULT_INPUT_POLICY='
+    line: 'DEFAULT_INPUT_POLICY="DROP"'
   become: true
   when: ansible_facts['os_family'] == "Debian"
-  register: firewall_ufw_allow_ssh
-  changed_when: "'Rules updated' in firewall_ufw_allow_ssh.stdout"
+  register: firewall_ufw_defaults
 
-# Same policy as firewalld above: open to every source when
-# llm_allowed_networks is empty, otherwise one rule per allowed network.
+# Open to every source when llm_allowed_networks is empty, otherwise one
+# rule per allowed network.
 - name: Open web port to every source through ufw (Debian)
   ansible.builtin.command:
     cmd: ufw {{ '' if llm_allowed_networks | length == 0 else 'delete' }} allow {{ llm_web_port }}/tcp
@@ -101,6 +159,25 @@
   when: ansible_facts['os_family'] == "Debian"
   register: firewall_ufw_allow_web
   changed_when: "'Rules updated' in firewall_ufw_allow_web.stdout or 'Rule deleted' in firewall_ufw_allow_web.stdout"
+
+- name: Allow the web port and SSH from each allowed network through ufw (Debian)
+  ansible.builtin.command:
+    argv: "{{ item | split(' ') }}"
+  become: true
+  loop: "{{ firewall_wanted_ufw_rules }}"
+  when: ansible_facts['os_family'] == "Debian"
+  register: firewall_ufw_allow_net
+  changed_when: "'Rule added' in firewall_ufw_allow_net.stdout or 'Rules updated' in firewall_ufw_allow_net.stdout"
+
+# Earlier versions of this role accepted SSH from every source. Removed only
+# after the rules above, so that new SSH connections keep working.
+- name: Stop accepting SSH from every source through ufw (Debian)
+  ansible.builtin.command:
+    cmd: ufw delete allow 22/tcp
+  become: true
+  when: ansible_facts['os_family'] == "Debian"
+  register: firewall_ufw_ssh_any
+  changed_when: "'Rule deleted' in firewall_ufw_ssh_any.stdout"
 
 - name: List ufw rules (Debian)
   ansible.builtin.command:
@@ -116,20 +193,11 @@
   become: true
   loop: >-
     {{ firewall_ufw_rules.stdout_lines
-       | select('match', '^ufw allow from \\S+ to any port ' ~ llm_web_port ~ ' proto tcp$')
+       | select('match', '^ufw allow from \\S+ to any port (' ~ llm_web_port ~ '|22) proto tcp$')
        | reject('in', firewall_wanted_ufw_rules)
        | list }}
   when: ansible_facts['os_family'] == "Debian"
   changed_when: true
-
-- name: Allow web port from each allowed network through ufw (Debian)
-  ansible.builtin.command:
-    argv: "{{ item | split(' ') }}"
-  become: true
-  loop: "{{ firewall_wanted_ufw_rules }}"
-  when: ansible_facts['os_family'] == "Debian"
-  register: firewall_ufw_allow_net
-  changed_when: "'Rule added' in firewall_ufw_allow_net.stdout or 'Rules updated' in firewall_ufw_allow_net.stdout"
 
 - name: Check ufw status (Debian)
   ansible.builtin.command:
@@ -144,4 +212,13 @@
     cmd: ufw --force enable
   become: true
   when: "ansible_facts['os_family'] == 'Debian' and 'Status: active' not in firewall_ufw_status_check.stdout"
+  changed_when: true
+
+- name: Reload ufw to apply the default policies (Debian)
+  ansible.builtin.command:
+    cmd: ufw reload
+  become: true
+  when: >-
+    ansible_facts['os_family'] == 'Debian' and firewall_ufw_defaults.changed and
+    'Status: active' in firewall_ufw_status_check.stdout
   changed_when: true
