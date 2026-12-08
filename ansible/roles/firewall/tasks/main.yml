@@ -44,6 +44,16 @@
     quiet: true
   when: ansible_facts['env']['SSH_CLIENT'] is defined
 
+# The rules accept SSH on port 22 only.
+- name: Refuse to cut off SSH on another port
+  ansible.builtin.assert:
+    that: ansible_facts['env']['SSH_CONNECTION'].split()[3] == '22'
+    fail_msg: >-
+      This SSH session uses port {{ ansible_facts['env']['SSH_CONNECTION'].split()[3] }},
+      but the firewall accepts SSH on port 22 only.
+    quiet: true
+  when: ansible_facts['env']['SSH_CONNECTION'] is defined
+
 # ── RedHat (Fedora, RHEL, CentOS) — firewalld ────────────────────────────────
 - name: Install firewalld (RedHat)
   ansible.builtin.dnf:
