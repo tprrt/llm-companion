@@ -9,7 +9,8 @@
 # HTTP 200 through Caddy). This script proves each service actually works:
 # real inference through Ollama, a real search through SearXNG, real auth
 # enforcement at the Caddy layer, real Ollama connectivity from inside
-# the Open WebUI container and the post-quantum key exchange.
+# the Open WebUI container, Open Terminal's network isolation and the
+# post-quantum key exchange.
 #
 # Self-contained: no sourcing, no sibling-file dependency, so it can run
 # directly on a deployed host or be piped over ssh to one that doesn't have
@@ -42,6 +43,8 @@ SEARXNG_API_KEY=$(grep -s SEARXNG_API_KEY "$HOME/.config/ollama/searxng-api-key.
 # certificate comes from Caddy's local CA.
 BASE_URL="https://localhost:8080"
 TLS_OPTS=(-k)
+# Open Terminal's port on the host (llm_terminal_port).
+TERMINAL_PORT="${TERMINAL_PORT:-8000}"
 
 if [[ -z "${OLLAMA_API_KEY}" ]]; then
     printf 'WARNING: no OLLAMA_API_KEY found at %s/.config/ollama/api-key.env — the authenticated Ollama checks below will fail with HTTP 401.\n' "${HOME}" >&2
@@ -265,6 +268,47 @@ else:
     fi
 }
 
+step_open_terminal() {
+    printf '%b── Open Terminal ───────────────────────────────────%b\n' "${CYAN}" "${NC}"
+
+    # Open WebUI reaches Open Terminal through the host; any HTTP status
+    # proves the connection, the API key is not needed for that.
+    local out
+    out=$(podman exec llm-companion-open-webui python3 -c '
+import sys, urllib.error, urllib.request
+try:
+    urllib.request.urlopen(sys.argv[1], timeout=10)
+    print("reached")
+except urllib.error.HTTPError:
+    print("reached")
+except Exception as e:
+    print("ERROR: " + str(e))
+' "http://host.containers.internal:${TERMINAL_PORT}/openapi.json" 2>&1)
+    if [[ "${out##*$'\n'}" == "reached" ]]; then
+        ok "Open Terminal — reached from Open WebUI (host.containers.internal:${TERMINAL_PORT})"
+    else
+        fail "Open Terminal — reached from Open WebUI" "${out}"
+    fi
+
+    # Its own network namespace: Ollama is neither on its localhost nor
+    # published on the host.
+    out=$(podman exec llm-terminal-open-terminal python3 -c '
+import socket
+for host in ("127.0.0.1", "host.containers.internal"):
+    try:
+        socket.create_connection((host, 11434), timeout=5).close()
+        print("open " + host)
+    except OSError:
+        pass
+print("closed")
+' 2>&1)
+    if [[ "${out##*$'\n'}" == "closed" && "${out}" != *open* ]]; then
+        ok "Open Terminal — cannot reach Ollama"
+    else
+        fail "Open Terminal — cannot reach Ollama" "${out}"
+    fi
+}
+
 # expect_401 NAME URL [TOKEN]: GET URL, with TOKEN as Bearer token when
 # given (even empty), and check that it is rejected.
 expect_401() {
@@ -317,6 +361,7 @@ step_tls() {
 step_tls
 step_auth
 step_open_webui
+step_open_terminal
 step_searxng
 step_ollama
 

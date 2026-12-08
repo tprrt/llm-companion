@@ -14,6 +14,9 @@
 # llm_allowed_networks only when set: firewalld accepts any redirected
 # connection without checking its zone. Other connections to the web port
 # are dropped, except from the host itself.
+#
+# Open Terminal's port (llm_terminal_port) is published for Open WebUI, whose
+# connections come from the host: it is dropped from anywhere else.
 
 table inet llm_companion
 delete table inet llm_companion
@@ -51,6 +54,7 @@ table inet llm_companion {
 	chain input {
 		type filter hook input priority filter - 5; policy accept;
 		iifname "lo" accept
+		tcp dport {{ llm_terminal_port }} drop
 		tcp dport {{ llm_web_port }} ct status & dnat == 0 drop
 		tcp dport {{ llm_web_port }} ct state new add @web_conn4 { ip saddr ct count over {{ llm_web_conn_limit }} } drop
 		tcp dport {{ llm_web_port }} ct state new add @web_conn6 { ip6 saddr & ffff:ffff:ffff:ff00:: ct count over {{ llm_web_conn_limit }} } drop

@@ -7,6 +7,11 @@
 # it; direct connections from other hosts are dropped.
 llm_web_port: 8080
 
+# Open Terminal's port on the host. Open WebUI reaches it there, as
+# http://host.containers.internal:<port>; the firewall drops it from other
+# hosts.
+llm_terminal_port: 8000
+
 # Networks allowed to reach port 443, as IP addresses or CIDR blocks, e.g.
 # ["192.168.1.0/24", "100.64.0.0/10"]. Empty opens the port to every source;
 # llm_public_hostname requires it empty, for Let's Encrypt.

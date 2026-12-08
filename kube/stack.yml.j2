@@ -12,16 +12,19 @@
 #   1. PersistentVolumeClaims (ollama-models, open-webui-data,
 #      open-terminal-data, caddy-data, pgvector-data)
 #   2. ConfigMap with the Caddyfile (from caddy/Caddyfile) and SearXNG settings
-#   3. Pod with eight containers: ollama, open-webui, open-terminal,
-#      searxng, tika, pgvector, anubis (unless llm_anubis is false), caddy
+#   3. Pod llm-companion with seven containers: ollama, open-webui, searxng,
+#      tika, pgvector, anubis (unless llm_anubis is false), caddy
+#   4. Pod llm-terminal with open-terminal
 #
-# Pod mode (single-pod networking):
-#   All containers share the same network namespace. They communicate
-#   via localhost (127.0.0.1), not via DNS names.
+# Networking:
+#   The llm-companion containers share one network namespace. They
+#   communicate via localhost (127.0.0.1), not via DNS names.
 #     - Ollama listens on localhost:11434
 #     - Open WebUI listens on localhost:3000  (not 8080 — Caddy owns :8080)
-#     - Caddy listens on localhost:8080 and is the only container with a
-#       hostPort published, reached through port 443 (firewall role).
+#     - Caddy listens on localhost:8080, published on the host, reached
+#       through port 443 (firewall role).
+#   Open Terminal has its own namespace; its port is published on the host
+#   for Open WebUI only (see the llm-terminal pod).
 #
 # Ollama variants (ollama_build_target):
 #   cpu   localhost/ollama-cpu image, 16k default context, no capabilities.
@@ -182,8 +185,9 @@ spec:
 } %}
   initContainers:
     # Runs before Open WebUI, with stdlib sqlite3 only: writes the stack-managed
-    # settings (owui_managed) into the database, and backs up and removes a
-    # pre-Alembic database, which Open WebUI cannot migrate.
+    # settings (owui_managed) into the database, points an Open Terminal
+    # connection made inside the pod at its new address, and backs up and
+    # removes a pre-Alembic database, which Open WebUI cannot migrate.
     - name: open-webui-db-guard # NOSONAR — S6864/S6870/S6873/S6892/S6897 inapplicable
       image: ghcr.io/open-webui/open-webui:v0.13.5-slim # keep in sync with the open-webui container below
       command:
@@ -233,10 +237,30 @@ spec:
                           changed.append(key)
                   c.commit()
                   print('Stack-managed settings updated: ' + (', '.join(changed) if changed else 'none, all current'))
+
+                  # Open Terminal left the pod: localhost:8000 no longer reaches it.
+                  old_urls = ('http://localhost:8000', 'http://127.0.0.1:8000')
+                  for key in ('machines.connections', 'terminal_server.connections'):
+                      row = c.execute('SELECT value FROM config WHERE key = ?', (key,)).fetchone()
+                      conns = json.loads(row[0]) if row else None
+                      if not isinstance(conns, list):
+                          continue
+                      moved = 0
+                      for conn in conns:
+                          if isinstance(conn, dict) and (conn.get('url') or '').rstrip('/') in old_urls:
+                              conn['url'] = os.environ['LLM_TERMINAL_URL']
+                              moved += 1
+                      if moved:
+                          c.execute('UPDATE config SET value = ?, updated_at = ? WHERE key = ?',
+                                    (json.dumps(conns, separators=(',', ':')), int(time.time()), key))
+                          c.commit()
+                          print(f'Open Terminal connection moved to {os.environ["LLM_TERMINAL_URL"]} ({key})')
               c.close()
       env:
         - name: LLM_MANAGED_SETTINGS
           value: {{ owui_managed | to_json | to_json }}
+        - name: LLM_TERMINAL_URL
+          value: "http://host.containers.internal:{{ llm_terminal_port }}"
       resources:
         requests:
           cpu: 50m
@@ -472,57 +496,6 @@ spec:
       volumeMounts:
         - name: open-webui-data
           mountPath: /app/backend/data
-
-    # ── Open Terminal ────────────────────────────────────────────────────────
-    # Remote shell for Open WebUI agents — internal only, never exposed outside
-    # the pod. Connect via Admin → Connections → Open Terminal in Open WebUI,
-    # using http://localhost:8000 and the key from open-terminal-api-key.env.
-    - name: open-terminal # NOSONAR — storage limits inapplicable to podman play kube
-      image: ghcr.io/open-webui/open-terminal:0.18.6-slim
-      env:
-        - name: OPEN_TERMINAL_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: llm-companion-secrets
-              key: open-terminal-api-key
-      livenessProbe:
-        exec:
-          command:
-            - sh
-            - -c
-            - "grep -q ':1F40 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"
-        initialDelaySeconds: 10
-        periodSeconds: 30
-        timeoutSeconds: 5
-      readinessProbe:
-        exec:
-          command:
-            - sh
-            - -c
-            - "grep -q ':1F40 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"
-        initialDelaySeconds: 10
-        periodSeconds: 10
-        timeoutSeconds: 5
-      resources:
-        requests:
-          cpu: 50m
-          memory: 64Mi
-        limits:
-          cpu: 1000m
-          memory: 2Gi
-      # NOTE: Open Terminal uses gosu to switch from root to the "user" account
-      # at startup. In rootless Podman with keep-id, the process starts as the
-      # host user (UID 1000) which lacks the effective CAP_SETUID needed by gosu.
-      # Running as UID 0 (user-namespace root — not actual system root) gives gosu
-      # the capability to call setuid(), after which the process drops back to the
-      # "user" account as intended. No privilege escalation: gosu starts as
-      # root and needs no setuid binary.
-      securityContext:
-        runAsUser: 0
-        allowPrivilegeEscalation: false
-      volumeMounts:
-        - name: open-terminal-data
-          mountPath: /home/user
 
     # ── SearXNG ──────────────────────────────────────────────────────────────
     # Internal-only metasearch engine used by Open WebUI for web search.
@@ -844,9 +817,6 @@ spec:
         items:
           - key: Caddyfile
             path: Caddyfile
-    - name: open-terminal-data
-      persistentVolumeClaim:
-        claimName: llm-open-terminal-data
     # ConfigMap volume: mounts settings.yml into the SearXNG container.
     - name: searxng-config
       configMap:
@@ -859,3 +829,77 @@ spec:
       emptyDir: {}
     - name: caddy-config
       emptyDir: {}
+
+---
+# Open Terminal: the shell Open WebUI's agents run commands in. Its own pod,
+# so a command cannot reach Ollama, SearXNG, Tika or PostgreSQL on the main
+# pod's localhost. Open WebUI reaches it through the host, on
+# http://host.containers.internal:{{ llm_terminal_port }}; the firewall drops
+# that port from anywhere but the host itself.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: llm-terminal
+  labels:
+    app: llm-companion
+  annotations:
+    io.podman.annotations.userns: "keep-id"
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Always
+  containers:
+    - name: open-terminal # NOSONAR — storage limits inapplicable to podman play kube
+      image: ghcr.io/open-webui/open-terminal:0.18.6-slim
+      env:
+        - name: OPEN_TERMINAL_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: open-terminal-api-key
+      livenessProbe:
+        exec:
+          command:
+            - sh
+            - -c
+            - "grep -q ':1F40 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"
+        initialDelaySeconds: 10
+        periodSeconds: 30
+        timeoutSeconds: 5
+      readinessProbe:
+        exec:
+          command:
+            - sh
+            - -c
+            - "grep -q ':1F40 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"
+        initialDelaySeconds: 10
+        periodSeconds: 10
+        timeoutSeconds: 5
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 1000m
+          memory: 2Gi
+      ports:
+        - containerPort: 8000
+          hostPort: {{ llm_terminal_port }}
+          protocol: TCP
+      # NOTE: Open Terminal uses gosu to switch from root to the "user" account
+      # at startup. In rootless Podman with keep-id, the process starts as the
+      # host user (UID 1000) which lacks the effective CAP_SETUID needed by gosu.
+      # Running as UID 0 (user-namespace root — not actual system root) gives gosu
+      # the capability to call setuid(), after which the process drops back to the
+      # "user" account as intended. No privilege escalation: gosu starts as
+      # root and needs no setuid binary.
+      securityContext:
+        runAsUser: 0
+        allowPrivilegeEscalation: false
+      volumeMounts:
+        - name: open-terminal-data
+          mountPath: /home/user
+
+  volumes:
+    - name: open-terminal-data
+      persistentVolumeClaim:
+        claimName: llm-open-terminal-data

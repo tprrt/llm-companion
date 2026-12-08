@@ -42,10 +42,17 @@ Stack architecture
      ├─ web search                     → searxng :8888
      ├─ document text extraction       → tika :9998
      ├─ document vectors               → pgvector :5432 (PostgreSQL)
-     └─ agent shell, once connected    → open-terminal :8000
+     └─ agent shell, once connected    → host :8000
 
-- Only Caddy publishes a port; the other services are reachable only inside
-  the pod
+   llm-terminal Pod: its own network namespace
+   open-terminal :8000, published on the host for Open WebUI only
+
+- Caddy publishes the only port other hosts reach; the other services are
+  reachable only inside the pod
+- Open Terminal runs the commands of Open WebUI's agents in its own pod, so
+  those commands cannot reach Ollama, SearXNG, Tika or PostgreSQL. Its port
+  (``llm_terminal_port``, 8000) is published on the host, and the firewall
+  drops it from other hosts
 - Open WebUI listens on 3000, not 8080, so it does not clash with Caddy
 - The host's Ollama and SearXNG keys are in ``~/.config/ollama/api-key.env``
   and ``~/.config/ollama/searxng-api-key.env``; each client listed in
@@ -59,8 +66,10 @@ Stack architecture
   Sign-ups are off, so no one else can claim the instance; the admin adds
   other accounts
 - Open Terminal is used only once an admin connects it in Open WebUI
-  (Admin → Connections), with the key from
-  ``~/.config/ollama/open-terminal-api-key.env``
+  (Admin → Connections), at ``http://host.containers.internal:8000`` with
+  the key from ``~/.config/ollama/open-terminal-api-key.env``. A connection
+  made earlier to ``http://localhost:8000`` is moved there when the pod
+  starts
 
 .. warning::
 

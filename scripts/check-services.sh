@@ -82,7 +82,7 @@ rc=0
 printf '%b── Container health (podman inspect) ───────────────%b\n' "${CYAN}" "${NC}"
 pod_health_check "llm-companion-ollama"        "Ollama"         || rc=1
 pod_health_check "llm-companion-open-webui"    "Open WebUI"     || rc=1
-pod_health_check "llm-companion-open-terminal" "Open Terminal"  || rc=1
+pod_health_check "llm-terminal-open-terminal"  "Open Terminal"  || rc=1
 pod_health_check "llm-companion-searxng"       "SearXNG"        || rc=1
 pod_health_check "llm-companion-tika"          "Tika"           || rc=1
 pod_health_check "llm-companion-pgvector"      "PostgreSQL"     || rc=1
