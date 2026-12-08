@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
 # SPDX-License-Identifier: GPL-3.0-only
 [Unit]
-Description=llm-companion per-source connection limits
+Description=llm-companion nftables rules: per-source limits, port 443 redirect
 After=firewalld.service ufw.service
 
 [Service]

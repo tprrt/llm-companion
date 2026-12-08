@@ -128,6 +128,10 @@ metadata:
 data:
   Caddyfile: |
 {{ lookup('ansible.builtin.file', llm_repo_dir ~ '/caddy/Caddyfile') | replace('\t', '  ') | indent(4, first=true) }}
+{% if llm_public_hostname %}
+
+{{ lookup('ansible.builtin.file', llm_repo_dir ~ '/caddy/public.caddy') | replace('\t', '  ') | indent(4, first=true) }}
+{% endif %}
 
   searxng-settings.yml: |
     use_default_settings: true
@@ -688,10 +692,10 @@ spec:
         # The default, None, requires Secure cookies; Lax works without TLS.
         - name: COOKIE_SAME_SITE
           value: "Lax"
-{% if llm_tls_hostnames %}
+{% if llm_tls_hostnames or llm_public_hostname %}
         # After a challenge, only redirect to the names clients use.
         - name: REDIRECT_DOMAINS
-          value: "{{ (['localhost'] + llm_tls_hostnames) | unique | map('regex_replace', '^(.*:.*)$', '[\\1]') | map('regex_replace', '$', ':8080') | join(',') }}"
+          value: "{{ ((['localhost'] + llm_tls_hostnames) | unique | map('regex_replace', '^(.*:.*)$', '[\\1]') | map('regex_replace', '$', ':8080') | list + ([llm_public_hostname] if llm_public_hostname else [])) | join(',') }}"
 {% else %}
         # Plain HTTP: browsers drop Secure cookies.
         - name: COOKIE_SECURE
@@ -746,16 +750,21 @@ spec:
         - name: LLM_WEBUI_UPSTREAM
           value: "localhost:8923"
 {% endif %}
-{% if llm_tls_hostnames %}
-        # TLS on (llm_tls_hostnames): certificates from Caddy's local CA for
-        # these names plus localhost, no HTTP-to-HTTPS redirect. See the
-        # placeholders in caddy/Caddyfile.
+{% if llm_tls_hostnames or llm_public_hostname %}
+        # TLS on: certificates from Caddy's local CA for llm_tls_hostnames
+        # plus localhost, no HTTP-to-HTTPS redirect. Plain HTTP cannot share
+        # port 8080 with the public site. See the placeholders in
+        # caddy/Caddyfile.
         - name: LLM_AUTO_HTTPS
           value: "disable_redirects"
         - name: LLM_TLS
           value: "tls"
         - name: LLM_SITE_ADDRESS
           value: "{{ (['localhost'] + llm_tls_hostnames) | unique | map('regex_replace', '^(.*:.*)$', '[\\1]') | map('regex_replace', '$', ':8080') | join(', ') }}"
+{% endif %}
+{% if llm_public_hostname %}
+        - name: LLM_PUBLIC_HOSTNAME
+          value: "{{ llm_public_hostname }}"
 {% endif %}
       ports:
         # Publish Caddy's port to the host.

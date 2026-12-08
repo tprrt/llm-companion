@@ -20,6 +20,7 @@
 # cpu, on otherwise), matching the llm_chat_thinking variable.
 # KV cache: OLLAMA_KV_CACHE_TYPE=q8_0|q4_0, matching ollama_kv_cache_type.
 # Anubis: LLM_ANUBIS=false leaves it out, matching llm_anubis.
+# Public site: LLM_PUBLIC_HOSTNAME, matching llm_public_hostname.
 #
 # Requires: ansible-core (the `ansible` command).
 # =============================================================================
@@ -49,9 +50,10 @@ EXTRA_VARS=$(python3 -c 'import json, sys; print(json.dumps({
     "llm_tls_hostnames": [h.strip() for h in sys.argv[4].split(",") if h.strip()],
     "llm_chat_thinking": sys.argv[5] if sys.argv[5] else sys.argv[1] != "cpu",
     "ollama_kv_cache_type": sys.argv[6],
-    "llm_anubis": sys.argv[7] != "false"}))' \
+    "llm_anubis": sys.argv[7] != "false",
+    "llm_public_hostname": sys.argv[8]}))' \
     "${TARGET}" "${REPO_DIR}" "${HSA_OVERRIDE_GFX_VERSION:-}" "${LLM_TLS_HOSTNAMES:-}" "${LLM_CHAT_THINKING:-}" \
-    "${OLLAMA_KV_CACHE_TYPE:-}" "${LLM_ANUBIS:-true}")
+    "${OLLAMA_KV_CACHE_TYPE:-}" "${LLM_ANUBIS:-true}" "${LLM_PUBLIC_HOSTNAME:-}")
 
 ANSIBLE_LOCALHOST_WARNING=false ANSIBLE_INVENTORY_UNPARSED_WARNING=false \
     ansible localhost -c local -m ansible.builtin.template \

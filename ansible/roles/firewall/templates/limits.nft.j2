@@ -8,6 +8,12 @@
 # are counted by /56, a usual home allocation, so that one allocation cannot
 # fill a set. When a set is full anyway, its rule no longer matches: the
 # global limits at the end still apply.
+{% if llm_public_hostname %}
+#
+# With llm_public_hostname, port 443 is redirected to the web port, from
+# llm_allowed_networks only when set: firewalld accepts any redirected
+# connection without checking its zone.
+{% endif %}
 
 table inet llm_companion
 delete table inet llm_companion
@@ -20,6 +26,24 @@ table inet llm_companion {
 	set ssh_rate4 { type ipv4_addr; size 65536; flags dynamic,timeout; timeout 1m; }
 	set ssh_rate6 { type ipv6_addr; size 65536; flags dynamic,timeout; timeout 1m; }
 
+{% if llm_public_hostname %}
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+{% if llm_allowed_networks | length == 0 %}
+		tcp dport 443 redirect to :{{ llm_web_port }}
+{% else %}
+{% set nets4 = llm_allowed_networks | reject('search', ':') | list %}
+{% set nets6 = llm_allowed_networks | select('search', ':') | list %}
+{% if nets4 %}
+		ip saddr { {{ nets4 | join(', ') }} } tcp dport 443 redirect to :{{ llm_web_port }}
+{% endif %}
+{% if nets6 %}
+		ip6 saddr { {{ nets6 | join(', ') }} } tcp dport 443 redirect to :{{ llm_web_port }}
+{% endif %}
+{% endif %}
+	}
+
+{% endif %}
 	chain input {
 		type filter hook input priority filter - 5; policy accept;
 		iifname "lo" accept

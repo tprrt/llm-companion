@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+
+# Public site (llm_public_hostname), appended to the Caddyfile by
+# kube/stack.yml.j2: certificate from Let's Encrypt. Clients and the ACME
+# server connect to port 443, which the host redirects to 8080.
+{$LLM_PUBLIC_HOSTNAME}:8080 {
+	tls {
+		curves x25519mlkem768 x25519
+		issuer acme {
+			# Port 80 stays closed: TLS-ALPN challenge only, which
+			# reaches Caddy on 8080.
+			disable_http_challenge
+			alt_tlsalpn_port 8080
+		}
+	}
+	# No sign-ups from the internet: until the first account exists, sign-up
+	# creates the admin. Create it through the LAN site.
+	@signup path /api/v1/auths/signup*
+	handle @signup {
+		respond "Forbidden" 403
+	}
+
+	import routes
+}

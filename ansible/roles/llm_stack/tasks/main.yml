@@ -36,6 +36,13 @@
     quiet: true
   loop: "{{ llm_tls_hostnames }}"
 
+- name: Check llm_public_hostname is a DNS name
+  ansible.builtin.assert:
+    that: llm_public_hostname is match('^([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$')
+    fail_msg: "llm_public_hostname: '{{ llm_public_hostname }}' is not a DNS name"
+    quiet: true
+  when: llm_public_hostname | length > 0
+
 # Rendered on the control node for ollama_build_target, always as stack.yml
 # so the Quadlet unit stays the same.
 - name: Render stack manifest to ~/.config/containers/systemd/

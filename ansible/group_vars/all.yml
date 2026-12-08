@@ -45,6 +45,12 @@ llm_anubis: true
 # which clients must trust (see README). Empty keeps plain HTTP.
 llm_tls_hostnames: []
 
+# Public DNS name pointing to this host. When set, Caddy gets a Let's Encrypt
+# certificate for it (TLS-ALPN challenge), port 443 is redirected to the web
+# port, and TLS is on for llm_tls_hostnames too. Empty keeps the stack off
+# the public internet.
+llm_public_hostname: ""
+
 # Directory containing the llm-companion project files on the TARGET host.
 # The Ollama image is built from the Dockerfile here, and the helper scripts
 # are installed from here.

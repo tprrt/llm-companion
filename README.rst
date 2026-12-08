@@ -23,9 +23,12 @@ Stack architecture
 
 .. code-block::
 
-   LAN / VPN clients (browser, OpenCode)
-     │  :8080, plain HTTP or HTTPS (llm_tls_hostnames); firewalld / ufw
-     │  drop every other inbound connection, except SSH from private networks
+   LAN / VPN clients (browser, OpenCode)    internet (llm_public_hostname)
+     │  :8080, plain HTTP or HTTPS               │  :443 HTTPS, redirected to :8080
+     │  (llm_tls_hostnames)                      │
+     ├───────────────────────────────────────────┘
+     │  firewalld / ufw drop every other inbound connection, except SSH from
+     │  private networks
      ▼
    llm-companion Pod: one network namespace, containers talk over localhost
 
@@ -59,8 +62,9 @@ Stack architecture
 
    TLS is **disabled by default** (plain HTTP): the Open WebUI login and the
    Bearer token cross the network in clear text. Set ``llm_tls_hostnames``
-   (see `Enable HTTPS`_) on any network you do not fully trust, and never
-   expose port 8080 to the public internet.
+   (see `Enable HTTPS`_) on any network you do not fully trust. To reach the
+   stack from the internet, use ``llm_public_hostname`` (see
+   `Public access`_), never a plain port forward to 8080.
 
 ----
 
@@ -668,6 +672,30 @@ Browsers may need the certificate imported into their own store. Then use
 ``opencode.json``. ``check-services.sh`` and ``functional-tests.sh`` detect
 HTTPS on their own.
 
+Public access
+^^^^^^^^^^^^^
+
+Point a public DNS name to the host (or to the router forwarding TCP port
+443 to it) and set:
+
+.. code-block:: yaml
+
+   llm_public_hostname: "llm.example.org"
+
+Caddy gets a Let's Encrypt certificate for that name through the TLS-ALPN
+challenge, which reaches it on port 443; port 80 stays closed. The firewall
+redirects port 443 to 8080, from ``llm_allowed_networks`` only when it is
+set. Clients use ``https://llm.example.org/`` without a port, and need no
+extra CA. TLS is then on for the LAN site too: without ``llm_tls_hostnames``
+it serves only ``localhost``, so LAN clients use the public name, through
+local DNS or the router's NAT loopback.
+
+The public site refuses Open WebUI sign-ups: until an account exists, the
+first sign-up becomes the admin. Create the admin account through the LAN
+site or ``localhost`` first. Keep Anubis on, and give each API client its
+own key (see `Per-client keys`_), so that a leaked key can be revoked
+alone.
+
 Anubis
 ^^^^^^
 
@@ -678,8 +706,9 @@ clients that do not claim to be a browser, such as curl, pass unchallenged.
 The ``/ollama/`` and ``/searxng/`` routes skip Anubis and keep their Bearer
 keys.
 
-With ``llm_tls_hostnames`` set, Anubis only redirects back to those names
-after a challenge. Without it, it redirects to any host.
+With ``llm_tls_hostnames`` or ``llm_public_hostname`` set, Anubis only
+redirects back to those names after a challenge. Without them, it redirects
+to any host.
 
 To leave Anubis out:
 

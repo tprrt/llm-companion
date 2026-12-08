@@ -4,9 +4,10 @@
 	# Disable the admin API — not needed for this setup.
 	admin off
 
-	# Plain HTTP by default. With TLS on (llm_tls_hostnames in Ansible), the
-	# pod sets LLM_AUTO_HTTPS=disable_redirects: certificates, but no
-	# HTTP-to-HTTPS redirect, since both would need port 8080.
+	# Plain HTTP by default. With TLS on (llm_tls_hostnames or
+	# llm_public_hostname in Ansible), the pod sets
+	# LLM_AUTO_HTTPS=disable_redirects: certificates, but no HTTP-to-HTTPS
+	# redirect, since both would need port 8080.
 	auto_https {$LLM_AUTO_HTTPS:off}
 }
 
@@ -22,15 +23,8 @@
 	}
 }
 
-# Site address: ":8080" (plain HTTP, any host name) by default. With TLS on,
-# LLM_SITE_ADDRESS lists the host names and IPs to issue certificates for,
-# each with :8080.
-{$LLM_SITE_ADDRESS::8080} {
-	# ── TLS (off by default) ───────────────────────────────────────────
-	# WARNING: without TLS, logins and tokens cross the network in clear text.
-	# llm_tls_hostnames sets LLM_TLS to "tls".
-	import {$LLM_TLS:plain}
-
+# Routes shared by the site below and the public site (public.caddy).
+(routes) {
 	# ── Ollama API — Bearer token protected ────────────────────────────
 	# Prefixed with /ollama/ to avoid conflicting with Open WebUI's own /api/.
 	# Clients: use http://<host>:8080/ollama/api/ and /ollama/v1/
@@ -91,4 +85,13 @@
 		format console
 		level INFO
 	}
+}
+
+# Site address: ":8080" (plain HTTP, any host name) by default. With TLS on,
+# LLM_SITE_ADDRESS lists localhost and the llm_tls_hostnames names and IPs
+# to issue local CA certificates for, each with :8080.
+{$LLM_SITE_ADDRESS::8080} {
+	# WARNING: without TLS, logins and tokens cross the network in clear text.
+	import {$LLM_TLS:plain}
+	import routes
 }
