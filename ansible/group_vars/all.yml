@@ -69,8 +69,9 @@ llm_tls_hostnames: []
 llm_repo_dir: "{{ playbook_dir }}/.."
 
 # ── Backups ──────────────────────────────────────────────────────────────────
-# Open WebUI and pgvector volumes are exported here before a restart; the
-# newest llm_backup_keep archives of each are kept.
+# Before the playbook restarts the stack, the Open WebUI, pgvector and Caddy
+# volumes and ~/.config/ollama are archived here; the newest llm_backup_keep
+# archives of each are kept.
 llm_backup_dir: "{{ ansible_facts['user_dir'] }}/llm-companion-backups"
 llm_backup_keep: 3
 

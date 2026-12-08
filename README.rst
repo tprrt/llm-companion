@@ -1019,17 +1019,46 @@ Updating the stack
    ansible-playbook -i ansible/inventory/hosts.yml ansible/site.yml
 
 When the run changes the stack manifest, the secrets, the Quadlet unit or the
-Ollama image, the playbook stops a running service, exports the Open WebUI
-data volume (users, chats, settings) and the pgvector volume (document
-vectors) to ``~/llm-companion-backups/``, and starts the service again; it
-keeps the newest ``llm_backup_keep`` (3) archives of each. To restore:
+Ollama image, the playbook stops a running service and archives to
+``~/llm-companion-backups/``:
+
+- the Open WebUI volume (users, chats, settings)
+- the pgvector volume (document vectors)
+- the Caddy volume (its local CA, which clients may trust)
+- ``~/.config/ollama`` (keys and passwords: the pgvector volume can only be
+  opened with the password it was created with)
+
+It then starts the service again, and keeps the newest ``llm_backup_keep``
+(3) archives of each. Models are not backed up: pull them again with
+``pull-models.sh``. Nor is Open Terminal's home, the agents' scratch space.
+
+To restore, replace the volumes rather than import over them: files the
+archive does not have, such as newer PostgreSQL WAL, would stay. In
+``~/llm-companion-backups/``:
 
 .. code-block:: bash
 
    systemctl --user stop llm-companion
-   podman volume import llm-open-webui-data ~/llm-companion-backups/llm-open-webui-data-<timestamp>.tar
-   podman volume import llm-pgvector-data ~/llm-companion-backups/llm-pgvector-data-<timestamp>.tar
+   for v in llm-open-webui-data llm-pgvector-data llm-caddy-data; do
+       podman volume rm -f "$v"
+       podman volume create "$v"
+       podman volume import "$v" "$v-<timestamp>.tar"
+   done
    systemctl --user start llm-companion
+
+On a new host, restore the secrets before the first playbook run, or it
+generates new ones that do not match the restored volumes. Run
+``ansible-playbook`` itself, which does not start the service, rather than
+``setup-host.sh``, then restore the volumes as above:
+
+.. code-block:: bash
+
+   mkdir -p ~/.config && tar -C ~/.config -xf llm-secrets-<timestamp>.tar
+   ansible-playbook ... ansible/site.yml
+
+Open WebUI and PostgreSQL migrate their data forward only. To go back to an
+earlier release after an upgrade, check out the earlier release, run the
+playbook, then restore the volumes archived before the upgrade as above.
 
 Open WebUI keeps its settings in its database and reads its environment
 only on first start, so the stack writes the settings it manages into that

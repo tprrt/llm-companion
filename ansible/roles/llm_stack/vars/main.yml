@@ -2,7 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 ---
 # Podman volumes backed up before a restart (PVCs in kube/stack.yml.j2):
-# Open WebUI's users, chats and settings, and its document vectors.
+# Open WebUI's users, chats and settings, its document vectors, and Caddy's
+# local CA, which clients may trust. Models are pulled again instead, and
+# Open Terminal's home is the agents' scratch space.
 llm_stack_backup_volumes:
   - llm-open-webui-data
   - llm-pgvector-data
+  - llm-caddy-data
+
+# Backup archive prefixes: the volumes and the secrets directory.
+llm_stack_backup_prefixes: "{{ llm_stack_backup_volumes + ['llm-secrets'] }}"
