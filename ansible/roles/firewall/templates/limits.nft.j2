@@ -6,8 +6,9 @@
 # Per-source limits on new connections to the web port and SSH, applied next
 # to the firewalld or ufw rules: neither can limit per source. IPv6 sources
 # are counted by /56, a usual home allocation, so that one allocation cannot
-# fill a set. When a set is full anyway, its rule no longer matches: the
-# global limits at the end still apply.
+# fill a set. When a set is full, its rule no longer matches. There is no
+# limit across all sources: spoofed SYNs would reach it and shut every
+# client out.
 #
 # Port 443 of the host's own addresses is redirected to the web port, from
 # llm_allowed_networks only when set: firewalld accepts any redirected
@@ -57,8 +58,5 @@ table inet llm_companion {
 		tcp dport {{ llm_web_port }} ct state new add @web_rate6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over {{ llm_web_rate_limit }}/minute burst {{ llm_web_rate_limit }} packets } drop
 		tcp dport 22 ct state new add @ssh_rate4 { ip saddr limit rate over 10/minute burst 5 packets } drop
 		tcp dport 22 ct state new add @ssh_rate6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over 10/minute burst 5 packets } drop
-		tcp dport {{ llm_web_port }} ct state new ct count over {{ llm_web_conn_limit * 64 }} drop
-		tcp dport {{ llm_web_port }} ct state new limit rate over {{ llm_web_rate_limit * 10 }}/minute burst {{ llm_web_rate_limit * 10 }} packets drop
-		tcp dport 22 ct state new limit rate over 60/minute burst 20 packets drop
 	}
 }
