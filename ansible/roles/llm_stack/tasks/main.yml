@@ -58,6 +58,36 @@
     mode: "0644" # NOSONAR — non-sensitive stack manifest; world-readable is intentional
   notify: llm-companion changed
 
+# Pull the registry images now: pulled at service start instead, they can take
+# longer than the unit's start timeout on a slow link, and the unit restarts
+# in a loop. The Ollama image is built locally.
+- name: List the stack's registry images
+  ansible.builtin.command:
+    cmd: awk '$1 == "image:" && $2 !~ "^localhost/" {print $2}' {{ ansible_facts['user_dir'] }}/.config/containers/systemd/stack.yml
+  register: llm_stack_images
+  changed_when: false
+
+- name: Check which images are present
+  ansible.builtin.command:
+    cmd: podman image exists {{ item }}
+  loop: "{{ llm_stack_images.stdout_lines | unique }}"
+  register: llm_stack_present_images
+  changed_when: false
+  failed_when: llm_stack_present_images.rc not in [0, 1]
+
+- name: Pull the stack's registry images
+  ansible.builtin.command:
+    cmd: podman pull --quiet {{ item }}
+  loop: "{{ llm_stack_images.stdout_lines | unique }}"
+  register: llm_stack_pull
+  changed_when: true
+  when: >-
+    item not in (llm_stack_present_images.results
+    | selectattr('rc', 'equalto', 0) | map(attribute='item') | list)
+  retries: 3
+  delay: 10
+  until: llm_stack_pull is succeeded
+
 # ── Generate Ollama API key ───────────────────────────────────────────────────
 - name: Check if Ollama API key file exists
   ansible.builtin.stat:

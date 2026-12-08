@@ -1040,19 +1040,9 @@ the admin UI are reverted at the next restart; change them in the template
 or the Ansible variables instead. Every other setting stays under the admin
 UI's control.
 
-Image versions are pinned in ``kube/stack.yml.j2``. Podman pulls missing
-images when the pod starts; pulling them before the playbook run keeps that
-start within the unit's 300 s start timeout:
-
-.. code-block:: bash
-
-   podman pull docker.io/library/caddy:2.11.9
-   podman pull ghcr.io/open-webui/open-webui:v0.13.5-slim
-   podman pull ghcr.io/open-webui/open-terminal:0.18.6-slim
-   podman pull docker.io/searxng/searxng:2026.10.7-6671d89be
-   podman pull docker.io/apache/tika:3.4.0.0
-   podman pull docker.io/pgvector/pgvector:0.8.7-pg18-trixie
-   podman pull ghcr.io/techarohq/anubis:v1.28.2
+Image versions are pinned in ``kube/stack.yml.j2``. The playbook pulls the
+images before it starts or restarts the service, so that a slow download
+cannot push the start past the unit's 300 s start timeout.
 
 Images change only when a commit bumps these versions; there are no
 automatic updates.
