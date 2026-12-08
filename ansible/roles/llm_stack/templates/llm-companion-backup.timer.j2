@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+# {{ ansible_managed }}
+
+[Unit]
+Description=Back up the llm-companion data every night
+
+[Timer]
+OnCalendar={{ llm_backup_schedule }}
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

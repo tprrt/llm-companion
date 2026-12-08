@@ -75,6 +75,20 @@ llm_repo_dir: "{{ playbook_dir }}/.."
 llm_backup_dir: "{{ ansible_facts['user_dir'] }}/llm-companion-backups"
 llm_backup_keep: 3
 
+# Nightly backup: the same data, into a restic repository, which encrypts it
+# with the password in ~/.config/ollama/restic-password. Keep a copy of that
+# password off the host: without it the backups cannot be read. The default
+# repository is local; for an offsite copy, use e.g. "sftp:user@host:/path"
+# or "s3:https://..." (credentials in ~/.config/ollama/restic.env, and the
+# port in llm_egress_ports when it is not 443). The service stops for about
+# a minute during the export. An empty schedule disables the timer.
+llm_backup_restic_repository: "{{ llm_backup_dir }}/restic"
+llm_backup_schedule: "*-*-* 04:00:00"
+llm_backup_restic_forget: "--keep-daily 7 --keep-weekly 4 --keep-monthly 6"
+# Requested after each successful backup, e.g. a healthchecks.io check URL,
+# so that a monitor alerts when backups stop.
+llm_backup_ping_url: ""
+
 # ── Model pulling ────────────────────────────────────────────────────────────
 # Set to true to have Ansible start the stack and pull models automatically.
 # Requires the service to be startable (i.e. not a cloud-init first-boot run).

@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+# {{ ansible_managed }}
+
+[Unit]
+Description=Back up the llm-companion data with restic
+Documentation=https://github.com/tprrt/llm-companion
+
+[Service]
+Type=oneshot
+Environment=RESTIC_REPOSITORY={{ llm_backup_restic_repository | replace('%', '%%') }}
+Environment=RESTIC_PASSWORD_FILE=%h/.config/ollama/restic-password
+Environment="LLM_BACKUP_VOLUMES={{ llm_stack_backup_volumes | join(' ') }}"
+Environment="LLM_BACKUP_FORGET={{ llm_backup_restic_forget }}"
+Environment=LLM_BACKUP_PING_URL={{ llm_backup_ping_url | replace('%', '%%') }}
+# Credentials for a remote repository (e.g. AWS_ACCESS_KEY_ID), if any.
+EnvironmentFile=-%h/.config/ollama/restic.env
+ExecStart=%h/.local/bin/llm-companion-backup.sh
+Nice=10
+IOSchedulingClass=idle

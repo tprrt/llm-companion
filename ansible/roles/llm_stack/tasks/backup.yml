@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+---
+# ── Nightly backup to a restic repository ─────────────────────────────────────
+- name: Create the systemd user unit directory
+  ansible.builtin.file:
+    path: "{{ ansible_facts['user_dir'] }}/.config/systemd/user"
+    state: directory
+    mode: "0755" # NOSONAR — standard mode for the user's unit directory
+
+- name: Install restic
+  ansible.builtin.package:
+    name: restic
+    state: present
+  become: true
+
+- name: Install the backup script to ~/.local/bin/
+  ansible.builtin.copy:
+    src: "{{ llm_repo_dir }}/scripts/backup.sh"
+    dest: "{{ ansible_facts['user_dir'] }}/.local/bin/llm-companion-backup.sh"
+    mode: "0755" # NOSONAR — executable script in ~/.local/bin
+
+- name: Check if the restic password file exists
+  ansible.builtin.stat:
+    path: "{{ ansible_facts['user_dir'] }}/.config/ollama/restic-password"
+  register: llm_stack_restic_password_file
+
+- name: Generate the restic repository password
+  when: not llm_stack_restic_password_file.stat.exists
+  no_log: true # secret material — never let this block reach -v output or logs
+  block:
+    - name: Generate random hex password
+      ansible.builtin.command:
+        cmd: openssl rand -hex 32
+      register: llm_stack_restic_password_raw
+      changed_when: false
+
+    - name: Write the restic password file
+      ansible.builtin.copy:
+        content: "{{ llm_stack_restic_password_raw.stdout }}\n"
+        dest: "{{ ansible_facts['user_dir'] }}/.config/ollama/restic-password"
+        mode: "0600"
+
+# 0600: llm_backup_ping_url carries the monitor's token.
+- name: Install the backup service
+  ansible.builtin.template:
+    src: llm-companion-backup.service.j2
+    dest: "{{ ansible_facts['user_dir'] }}/.config/systemd/user/llm-companion-backup.service"
+    mode: "0600"
+
+# An empty schedule would make the timer invalid, and systemd then refuses
+# to stop it: keep the last timer file and only disable it.
+- name: Install and enable the backup timer
+  when: llm_backup_schedule | length > 0
+  block:
+    - name: Install the backup timer
+      ansible.builtin.template:
+        src: llm-companion-backup.timer.j2
+        dest: "{{ ansible_facts['user_dir'] }}/.config/systemd/user/llm-companion-backup.timer"
+        mode: "0600"
+
+    - name: Enable the backup timer
+      ansible.builtin.systemd:
+        name: llm-companion-backup.timer
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: started
+
+- name: Disable the backup timer
+  when: llm_backup_schedule | length == 0
+  block:
+    - name: Check whether the backup timer is installed
+      ansible.builtin.stat:
+        path: "{{ ansible_facts['user_dir'] }}/.config/systemd/user/llm-companion-backup.timer"
+      register: llm_stack_backup_timer_file
+
+    - name: Stop and disable the backup timer
+      ansible.builtin.systemd:
+        name: llm-companion-backup.timer
+        scope: user
+        daemon_reload: true
+        enabled: false
+        state: stopped
+      when: llm_stack_backup_timer_file.stat.exists

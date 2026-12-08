@@ -459,6 +459,9 @@
     # post-reboot boot and migrations complete uninterrupted.
     enabled: true
 
+- name: Set up the nightly backup
+  ansible.builtin.import_tasks: backup.yml
+
 # Apply the restart (and backup) now rather than at the end of the play, so
 # the optional model pull below talks to the updated stack.
 - name: Restart llm-companion if its configuration changed

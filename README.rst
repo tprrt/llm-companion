@@ -101,7 +101,7 @@ Directory layout
    │       ├── common/               # Dirs, linger, subuid/subgid
    │       ├── firewall/             # firewalld (Fedora) or ufw (Debian)
    │       ├── podman/               # Install Podman, SELinux boolean, build image
-   │       └── llm_stack/            # Render manifest, secrets, service; back up and restart on change
+   │       └── llm_stack/            # Render manifest, secrets, service; backups
    │
    ├── caddy/
    │   └── Caddyfile                 # The Caddy config, embedded in the rendered manifest
@@ -122,6 +122,7 @@ Directory layout
    │   ├── pull-models.sh            # Hardware-aware model pull + variant creation
    │   ├── generate-api-key.sh       # Create Bearer token for the Caddy proxy
    │   ├── check-services.sh         # Health checks for the stack
+   │   ├── backup.sh                 # Nightly backup into a restic repository
    │   ├── functional-tests.sh       # On-demand behavioral checks (real inference, search, auth)
    │   ├── render-stack.sh           # Render kube/stack.yml.j2 by hand for podman kube play
    │   └── bench-models.py           # Measure model speed, memory, tool calls and image input
@@ -1059,6 +1060,34 @@ generates new ones that do not match the restored volumes. Run
 Open WebUI and PostgreSQL migrate their data forward only. To go back to an
 earlier release after an upgrade, check out the earlier release, run the
 playbook, then restore the volumes archived before the upgrade as above.
+
+Nightly backups
+~~~~~~~~~~~~~~~
+
+A user timer (``llm-companion-backup.timer``, at 04:00 by default) saves the
+same data into a `restic <https://restic.net/>`_ repository, which encrypts
+it, deduplicates it and keeps 7 daily, 4 weekly and 6 monthly snapshots. The
+service stops for about a minute while the volumes are exported. The
+repository is ``~/llm-companion-backups/restic`` unless
+``llm_backup_restic_repository`` names another, e.g. ``sftp:user@host:/path``
+or an S3 bucket, with its credentials in ``~/.config/ollama/restic.env``.
+
+The repository password is in ``~/.config/ollama/restic-password``. Keep a
+copy of it off the host: without it the backups cannot be read.
+
+.. code-block:: bash
+
+   systemctl --user start llm-companion-backup   # back up now
+   journalctl --user -u llm-companion-backup     # last runs
+   export RESTIC_REPOSITORY=~/llm-companion-backups/restic
+   export RESTIC_PASSWORD_FILE=~/.config/ollama/restic-password
+   restic snapshots
+   restic restore latest --target /tmp/llm-restore
+
+The restored archives are under ``/tmp/llm-restore`` in the path the backup
+ran from (``~/.cache/llm-companion-backup/``), named without a timestamp;
+restore them as above. Set ``llm_backup_ping_url`` to a dead-man monitor's
+URL to be alerted when backups stop.
 
 Open WebUI keeps its settings in its database and reads its environment
 only on first start, so the stack writes the settings it manages into that
