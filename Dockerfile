@@ -20,7 +20,7 @@
 # -----------------------------------------------------------------------------
 # Stage: cpu — default target for x86-64 CPU-only hosts
 # -----------------------------------------------------------------------------
-FROM docker.io/ollama/ollama:0.40.18 AS cpu
+FROM docker.io/ollama/ollama:0.40.18@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec AS cpu
 
 # Running rootless with --userns=keep-id maps your host UID into the container.
 # We pre-create the models directory and hand ownership to UID 1000 (the
@@ -63,7 +63,7 @@ EXPOSE 11434
 # Run with:   add --device /dev/kfd --device /dev/dri and
 #             -e HSA_OVERRIDE_GFX_VERSION=<your gfx version>
 # -----------------------------------------------------------------------------
-FROM docker.io/ollama/ollama:0.40.18-rocm AS rocm
+FROM docker.io/ollama/ollama:0.40.18-rocm@sha256:ab28cc8337abd53e03d21a3d160f3fff2e798ff13d0eb6125284622f9074e5ac AS rocm
 
 ARG HOST_UID=1000
 ARG HOST_GID=1000
@@ -95,7 +95,7 @@ EXPOSE 11434
 # installation), not anything in this stage.
 # Build with: podman build --target cuda -t ollama-cuda .
 # -----------------------------------------------------------------------------
-FROM docker.io/ollama/ollama:0.40.18 AS cuda
+FROM docker.io/ollama/ollama:0.40.18@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec AS cuda
 
 ARG HOST_UID=1000
 ARG HOST_GID=1000

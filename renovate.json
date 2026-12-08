@@ -7,16 +7,7 @@
       "description": "Container images pinned in the stack template",
       "managerFilePatterns": ["/^kube/stack\\.yml\\.j2$/"],
       "matchStrings": [
-        "image:\\s+(?<depName>[a-z0-9.-]+/[a-z0-9._/-]+):(?<currentValue>[A-Za-z0-9._-]+)"
-      ],
-      "datasourceTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "description": "Image pull examples in the README, kept on the pinned versions",
-      "managerFilePatterns": ["/^README\\.rst$/"],
-      "matchStrings": [
-        "podman pull (?<depName>[a-z0-9.-]+/[a-z0-9._/-]+):(?<currentValue>[A-Za-z0-9._-]+)"
+        "image:\\s+(?<depName>[a-z0-9.-]+/[a-z0-9._/-]+):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker"
     }
@@ -33,7 +24,7 @@
       "groupName": "caddy"
     },
     {
-      "description": "One PR per component across the template, the Dockerfile and the README",
+      "description": "One PR per component across the template and the Dockerfile",
       "matchPackageNames": ["ghcr.io/open-webui/open-webui"],
       "groupName": "open-webui"
     },

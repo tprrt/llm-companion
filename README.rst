@@ -1069,9 +1069,10 @@ the admin UI are reverted at the next restart; change them in the template
 or the Ansible variables instead. Every other setting stays under the admin
 UI's control.
 
-Image versions are pinned in ``kube/stack.yml.j2``. The playbook pulls the
-images before it starts or restarts the service, so that a slow download
-cannot push the start past the unit's 300 s start timeout.
+Images are pinned by version and digest in ``kube/stack.yml.j2`` and the
+``Dockerfile``, so a tag pushed again cannot change what runs. The playbook
+pulls the images before it starts or restarts the service, so that a slow
+download cannot push the start past the unit's 300 s start timeout.
 
 Images change only when a commit bumps these versions; there are no
 automatic updates.
