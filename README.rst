@@ -661,6 +661,21 @@ sources, which spoofed SYNs could exhaust to shut every client out; a
 flood from many sources, or one that fills the uplink, has to be stopped
 upstream, by the provider or a filtering proxy.
 
+Accepted risks
+^^^^^^^^^^^^^^
+
+- Open Terminal runs the commands Open WebUI's agents send it. A prompt
+  injection, e.g. from a web page a search returned, or a stolen Open WebUI
+  account can run code as the host user in that container. Its own pod keeps
+  it off the other services, and the firewall keeps its port off the network,
+  but it can reach the internet through the allowed outbound ports. Leave it
+  unconnected in Open WebUI if no agent needs a shell.
+- The stack does not encrypt the disk, detect intrusions or ship logs to
+  another host. Set those up on the host if it needs them: the volumes hold
+  every chat and document in clear.
+- ``pull-models.sh`` pulls Ollama models by tag, which the publisher can
+  move to other weights.
+
 Public access
 ^^^^^^^^^^^^^
 
