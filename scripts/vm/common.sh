@@ -79,11 +79,30 @@ vm_is_running() {
     [[ -f "${PID_FILE}" ]] && kill -0 "$(cat "${PID_FILE}")" 2>/dev/null
 }
 
+# Shuts down the VM whose pid is in $1 through its QEMU monitor socket $2, so
+# the guest flushes its disks; kills QEMU if the guest is still up after 60s.
+qemu_shutdown() {
+    local pid_file="$1" sock="$2" pid i
+    pid="$(cat "${pid_file}")"
+    python3 -I -c 'import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+s.sendall(b"system_powerdown\n")' "${sock}" 2>/dev/null || true
+    for ((i = 0; i < 60; i++)); do
+        kill -0 "${pid}" 2>/dev/null || break
+        sleep 1
+    done
+    if kill -0 "${pid}" 2>/dev/null; then
+        warn "Guest did not power off within 60s; killing QEMU."
+        kill "${pid}"
+    fi
+    rm -f "${pid_file}"
+}
+
 vm_stop() {
     if vm_is_running; then
         info "Stopping VM '${NAME}' (pid $(cat "${PID_FILE}"))..."
-        kill "$(cat "${PID_FILE}")"
-        rm -f "${PID_FILE}"
+        qemu_shutdown "${PID_FILE}" "${MONITOR_SOCK}"
         info "VM stopped."
     else
         warn "No running VM '${NAME}' found."
@@ -97,8 +116,7 @@ stop_by_name() {
     local pid_file="${VM_DIR}/qemu-${name}.pid"
     if [[ -f "${pid_file}" ]] && kill -0 "$(cat "${pid_file}")" 2>/dev/null; then
         info "Stopping VM '${name}'..."
-        kill "$(cat "${pid_file}")"
-        rm -f "${pid_file}"
+        qemu_shutdown "${pid_file}" "${VM_DIR}/monitor-${name}.sock"
     fi
 }
 
