@@ -125,7 +125,7 @@ jobs:
           # is set.
           command: |
             OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c LLM_AUTO_HTTPS=disable_redirects \
-              LLM_TLS="tls internal" LLM_SITE_ADDRESS="localhost:8080, llm.lan:8080" \
+              LLM_TLS=tls LLM_SITE_ADDRESS="localhost:8080, llm.lan:8080" \
               caddy validate --config caddy/Caddyfile
 
   # ---------------------------------------------------------------------------

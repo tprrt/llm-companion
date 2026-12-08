@@ -620,7 +620,9 @@ List the names and addresses clients use to reach the host:
 
 Caddy then serves HTTPS on port 8080 with certificates from its own local CA,
 kept in the ``llm-caddy-data`` volume; plain HTTP requests on that port get
-an HTTP 400 reply.
+an HTTP 400 reply. The key exchange is the hybrid post-quantum
+X25519MLKEM768, or X25519 for clients whose TLS library has no ML-KEM
+(e.g. OpenSSL before 3.5).
 Clients connecting through any other name get a TLS error. Export the CA
 certificate once the service is up, and make each client trust it:
 

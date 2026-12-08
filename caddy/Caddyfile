@@ -10,14 +10,26 @@
 	auto_https {$LLM_AUTO_HTTPS:off}
 }
 
+# TLS settings, imported by name from LLM_TLS: "plain" (default) or "tls".
+(plain) {
+}
+
+(tls) {
+	tls internal {
+		# Hybrid post-quantum key exchange first; X25519 for clients whose
+		# TLS library has no ML-KEM.
+		curves x25519mlkem768 x25519
+	}
+}
+
 # Site address: ":8080" (plain HTTP, any host name) by default. With TLS on,
 # LLM_SITE_ADDRESS lists the host names and IPs to issue certificates for,
 # each with :8080.
 {$LLM_SITE_ADDRESS::8080} {
 	# ── TLS (off by default) ───────────────────────────────────────────
 	# WARNING: without TLS, logins and tokens cross the network in clear text.
-	# llm_tls_hostnames sets LLM_TLS to "tls internal".
-	{$LLM_TLS}
+	# llm_tls_hostnames sets LLM_TLS to "tls".
+	import {$LLM_TLS:plain}
 
 	# ── Ollama API — Bearer token protected ────────────────────────────
 	# Prefixed with /ollama/ to avoid conflicting with Open WebUI's own /api/.
