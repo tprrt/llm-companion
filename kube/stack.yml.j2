@@ -700,9 +700,10 @@ spec:
         - name: COOKIE_SAME_SITE
           value: "Lax"
         # After a challenge, only redirect to the names clients use: on port
-        # 443, and localhost:8080 on the host itself.
+        # 443, and localhost on any port, which a VM or an SSH tunnel may
+        # forward from another one.
         - name: REDIRECT_DOMAINS
-          value: "{{ (['localhost:8080'] + (llm_tls_hostnames | map('regex_replace', '^(.*:.*)$', '[\\1]') | list) + ([llm_public_hostname] if llm_public_hostname else [])) | unique | join(',') }}"
+          value: "{{ (['localhost', 'localhost:*'] + (llm_tls_hostnames | map('regex_replace', '^(.*:.*)$', '[\\1]') | list) + ([llm_public_hostname] if llm_public_hostname else [])) | unique | join(',') }}"
       livenessProbe:
         exec:
           command:

@@ -713,7 +713,7 @@ The ``/ollama/`` and ``/searxng/`` routes skip Anubis and keep their Bearer
 keys.
 
 After a challenge, Anubis only redirects back to ``llm_public_hostname``,
-``llm_tls_hostnames`` and ``localhost:8080``.
+``llm_tls_hostnames`` and ``localhost`` on any port.
 
 To leave Anubis out:
 
