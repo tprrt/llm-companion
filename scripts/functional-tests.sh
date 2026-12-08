@@ -227,6 +227,19 @@ step_open_webui() {
         fail "Open WebUI — frontend served" "HTTP ${code:-<no response>}. First 200 bytes: $(printf '%s' "${body}" | head -c 200)"
     fi
 
+    # The admin account is created at deploy time and sign-ups stay off. The
+    # body must be valid, or Open WebUI rejects it before checking that; if
+    # sign-ups are open, this creates a pending account.
+    code=$(curl "${TLS_OPTS[@]}" -s --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' \
+        -H 'Content-Type: application/json' \
+        -d "{\"name\":\"probe\",\"email\":\"probe-${RANDOM}@example.invalid\",\"password\":\"$(head -c 18 /dev/urandom | base64)\"}" \
+        "${BASE_URL}/api/v1/auths/signup" 2>/dev/null)
+    if [[ "${code}" == "403" ]]; then
+        ok "Open WebUI — sign-up refused (HTTP ${code})"
+    else
+        fail "Open WebUI — sign-up refused" "Expected HTTP 403, got HTTP ${code:-<no response>}"
+    fi
+
     local exec_out exec_last
     exec_out=$(podman exec llm-companion-open-webui python3 -c '
 import os, urllib.request

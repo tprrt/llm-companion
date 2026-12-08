@@ -346,10 +346,18 @@ spec:
           value: "{{ owui_managed['ollama.base_urls'].set[0] }}"
         - name: ANONYMIZED_TELEMETRY
           value: "false"
+        # The admin account is created on first start from these, before any
+        # request is served; sign-ups stay off. If an admin turns them on, new
+        # accounts wait for approval.
+        - name: WEBUI_ADMIN_EMAIL
+          value: "{{ llm_webui_admin_email }}"
+        - name: WEBUI_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: webui-admin-password
         - name: ENABLE_SIGNUP
-          value: "true"
-        # Open WebUI disables sign-ups after the first admin; if re-enabled,
-        # new accounts wait for approval.
+          value: "false"
         - name: DEFAULT_USER_ROLE
           value: "{{ owui_managed['ui.default_user_role'].set }}"
         # Allow generating API keys from the UI (Settings → Account).

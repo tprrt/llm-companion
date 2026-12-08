@@ -51,7 +51,8 @@ EXTRA_VARS=$(python3 -c 'import json, sys; print(json.dumps({
     "llm_chat_thinking": sys.argv[5] if sys.argv[5] else sys.argv[1] != "cpu",
     "ollama_kv_cache_type": sys.argv[6],
     "llm_anubis": sys.argv[7] != "false",
-    "llm_public_hostname": sys.argv[8]}))' \
+    "llm_public_hostname": sys.argv[8],
+    "llm_webui_admin_email": "admin@localhost"}))' \
     "${TARGET}" "${REPO_DIR}" "${HSA_OVERRIDE_GFX_VERSION:-}" "${LLM_TLS_HOSTNAMES:-}" "${LLM_CHAT_THINKING:-}" \
     "${OLLAMA_KV_CACHE_TYPE:-}" "${LLM_ANUBIS:-true}" "${LLM_PUBLIC_HOSTNAME:-}")
 

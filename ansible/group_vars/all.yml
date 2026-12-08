@@ -39,6 +39,11 @@ llm_web_rate_limit: 120
 # removing one revokes them. e.g. [{name: laptop}, {name: phone, searxng: true}]
 llm_clients: []
 
+# Login of the Open WebUI admin account, created on the first start with the
+# password in ~/.config/ollama/open-webui-admin.env. Ignored once an account
+# exists.
+llm_webui_admin_email: "admin@localhost"
+
 # Put Anubis in front of Open WebUI: browsers solve a proof-of-work challenge
 # and known AI crawlers are refused. The API routes are not affected.
 llm_anubis: true
