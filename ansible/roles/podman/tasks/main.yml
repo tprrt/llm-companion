@@ -20,6 +20,7 @@
     name:
       - podman
       - buildah
+      - passt
       - slirp4netns
       - fuse-overlayfs
     state: present
