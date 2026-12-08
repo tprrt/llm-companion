@@ -174,7 +174,10 @@ jobs:
             for target in cpu rocm cuda; do
               ./scripts/render-stack.sh "${target}" "/tmp/stack-${target}.yml"
             done
-            kubeconform -strict -summary /tmp/stack-cpu.yml /tmp/stack-rocm.yml /tmp/stack-cuda.yml
+            LLM_TLS_HOSTNAMES=llm.lan ./scripts/render-stack.sh cpu /tmp/stack-tls.yml
+            LLM_ANUBIS=false ./scripts/render-stack.sh cpu /tmp/stack-no-anubis.yml
+            kubeconform -strict -summary /tmp/stack-cpu.yml /tmp/stack-rocm.yml /tmp/stack-cuda.yml \
+              /tmp/stack-tls.yml /tmp/stack-no-anubis.yml
 
   # ---------------------------------------------------------------------------
   # test-pull-models — model selection of pull-models.sh per hardware profile

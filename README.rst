@@ -33,6 +33,7 @@ Stack architecture
      ├─ /ollama/api/*, /ollama/v1/*   Ollama keys   → ollama :11434
      ├─ /searxng/*                    SearXNG keys  → searxng :8888
      └─ everything else               own login     → open-webui :3000
+                                      (through anubis :8923, see `Anubis`_)
 
    open-webui :3000
      ├─ chats, task model, embeddings  → ollama :11434
@@ -642,6 +643,25 @@ Browsers may need the certificate imported into their own store. Then use
 ``opencode.json``. ``check-services.sh`` and ``functional-tests.sh`` detect
 HTTPS on their own.
 
+Anubis
+^^^^^^
+
+`Anubis <https://anubis.techaro.lol/>`_ keeps crawlers off Open WebUI:
+browsers solve a short proof-of-work challenge before the Open WebUI login,
+again after 7 days or when the pod restarts. Known AI crawlers are refused;
+clients that do not claim to be a browser, such as curl, pass unchallenged.
+The ``/ollama/`` and ``/searxng/`` routes skip Anubis and keep their Bearer
+keys.
+
+With ``llm_tls_hostnames`` set, Anubis only redirects back to those names
+after a challenge. Without it, it redirects to any host.
+
+To leave Anubis out:
+
+.. code-block:: yaml
+
+   llm_anubis: false
+
 Or use the hardware-aware setup script
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -965,6 +985,7 @@ start within the unit's 300 s start timeout:
    podman pull docker.io/searxng/searxng:2026.10.7-6671d89be
    podman pull docker.io/apache/tika:3.4.0.0
    podman pull docker.io/pgvector/pgvector:0.8.7-pg18-trixie
+   podman pull ghcr.io/techarohq/anubis:v1.28.2
 
 ``AutoUpdate=registry`` in ``kube/llm-companion.kube`` also enables automatic updates via:
 

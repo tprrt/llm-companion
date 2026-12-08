@@ -12,8 +12,8 @@
 #   1. PersistentVolumeClaims (ollama-models, open-webui-data,
 #      open-terminal-data, caddy-data, pgvector-data)
 #   2. ConfigMap with the Caddyfile (from caddy/Caddyfile) and SearXNG settings
-#   3. Pod with seven containers: ollama, open-webui, open-terminal,
-#      searxng, tika, pgvector, caddy
+#   3. Pod with eight containers: ollama, open-webui, open-terminal,
+#      searxng, tika, pgvector, anubis (unless llm_anubis is false), caddy
 #
 # Pod mode (single-pod networking):
 #   All containers share the same network namespace. They communicate
@@ -672,6 +672,57 @@ spec:
         # so major upgrades can live side by side in the same volume.
         - name: pgvector-data
           mountPath: /var/lib/postgresql
+{% if llm_anubis | bool %}
+
+    # ── Anubis ───────────────────────────────────────────────────────────────
+    # Proof-of-work challenge in front of Open WebUI. Caddy sends the Open
+    # WebUI route here; the /ollama/ and /searxng/ routes skip it. Reads the
+    # client address from the X-Real-IP header Caddy sets.
+    - name: anubis # NOSONAR — Podman pod, not Kubernetes; S6864/S6870/S6873/S6892/S6897 are inapplicable
+      image: ghcr.io/techarohq/anubis:v1.28.2
+      env:
+        - name: BIND
+          value: ":8923"
+        - name: TARGET
+          value: "http://localhost:3000"
+        # The default, None, requires Secure cookies; Lax works without TLS.
+        - name: COOKIE_SAME_SITE
+          value: "Lax"
+{% if llm_tls_hostnames %}
+        # After a challenge, only redirect to the names clients use.
+        - name: REDIRECT_DOMAINS
+          value: "{{ (['localhost'] + llm_tls_hostnames) | unique | map('regex_replace', '^(.*:.*)$', '[\\1]') | map('regex_replace', '$', ':8080') | join(',') }}"
+{% else %}
+        # Plain HTTP: browsers drop Secure cookies.
+        - name: COOKIE_SECURE
+          value: "false"
+{% endif %}
+      livenessProbe:
+        exec:
+          command:
+            - /ko-app/anubis
+            - --healthcheck
+        initialDelaySeconds: 5
+        periodSeconds: 30
+        timeoutSeconds: 5
+      readinessProbe:
+        tcpSocket:
+          port: 8923
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        timeoutSeconds: 5
+      resources:
+        requests:
+          cpu: 50m
+          memory: 32Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+      securityContext:
+        capabilities:
+          drop:
+            - ALL
+{% endif %}
 
     # ── Caddy ────────────────────────────────────────────────────────────────
     - name: caddy # NOSONAR — Podman pod, not Kubernetes; S6864/S6870/S6873/S6892/S6897 are inapplicable
@@ -690,6 +741,11 @@ spec:
             secretKeyRef:
               name: llm-companion-secrets
               key: searxng-keys
+{% if llm_anubis | bool %}
+        # Open WebUI requests go through Anubis.
+        - name: LLM_WEBUI_UPSTREAM
+          value: "localhost:8923"
+{% endif %}
 {% if llm_tls_hostnames %}
         # TLS on (llm_tls_hostnames): certificates from Caddy's local CA for
         # these names plus localhost, no HTTP-to-HTTPS redirect. See the

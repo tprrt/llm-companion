@@ -77,8 +77,10 @@
 
 	# ── Open WebUI — no extra auth (has its own account system) ────────
 	# Open WebUI runs on port 3000 (not 8080) to avoid conflicting with Caddy.
+	# Unless llm_anubis is false, LLM_WEBUI_UPSTREAM points to Anubis, which
+	# forwards to Open WebUI.
 	handle {
-		reverse_proxy localhost:3000 {
+		reverse_proxy {$LLM_WEBUI_UPSTREAM:localhost:3000} {
 			header_up X-Real-IP {remote_host}
 		}
 	}

@@ -13,6 +13,10 @@ llm_allowed_networks: []
 # removing one revokes them. e.g. [{name: laptop}, {name: phone, searxng: true}]
 llm_clients: []
 
+# Put Anubis in front of Open WebUI: browsers solve a proof-of-work challenge
+# and known AI crawlers are refused. The API routes are not affected.
+llm_anubis: true
+
 # Names and IPs clients use; when set, Caddy serves HTTPS with its local CA,
 # which clients must trust (see README). Empty keeps plain HTTP.
 llm_tls_hostnames: []
