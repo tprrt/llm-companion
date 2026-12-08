@@ -35,13 +35,55 @@ download_base_image() {
     [[ -n "${IMAGES_URL}" ]] || \
         die "Image '${VM_IMAGE}' not found and no URL to download from.\nRemove --image to auto-download, or provide a valid local path."
     step "Downloading the ${DISTRO} cloud image (400-550 MB)..."
-    if wget --https-only --show-progress -O "${VM_IMAGE}.tmp" "${IMAGES_URL}/$(basename "${VM_IMAGE}")"; then # NOSONAR — wget --https-only already enforces HTTPS; S6506 does not recognise this flag
-        mv "${VM_IMAGE}.tmp" "${VM_IMAGE}"
-    else
+    if ! wget --https-only --show-progress -O "${VM_IMAGE}.tmp" "${IMAGES_URL}/$(basename "${VM_IMAGE}")"; then # NOSONAR — wget --https-only already enforces HTTPS; S6506 does not recognise this flag
         rm -f "${VM_IMAGE}.tmp"
         die "Download failed. Use --image <path> to specify a local image."
     fi
+    if ! verify_base_image "${VM_IMAGE}.tmp"; then
+        rm -f "${VM_IMAGE}.tmp"
+        die "The downloaded image failed verification and was deleted."
+    fi
+    mv "${VM_IMAGE}.tmp" "${VM_IMAGE}"
     info "Image saved: ${VM_IMAGE}"
+}
+
+# Checks FILE against the checksum the distribution publishes for VM_IMAGE.
+# Fedora's CHECKSUM file is signed: it is verified with the keys from
+# fedoraproject.org, not from the mirror that served the image. Debian
+# publishes no signature for cloud images, so only the checksum is checked.
+verify_base_image() {
+    local file="$1" name expected dir
+    name="$(basename "${VM_IMAGE}")"
+    dir="$(mktemp -d)"
+    # shellcheck disable=SC2064  # expand dir now
+    trap "rm -rf '${dir}'" RETURN
+    case "${DISTRO}" in
+        fedora)
+            local sums
+            sums=$(curl -sL --proto '=https' --max-time 15 "${IMAGES_URL}/" \
+                | grep -oP 'Fedora-Cloud-[^"]+-CHECKSUM' | head -1)
+            [[ -n "${sums}" ]] || { warn "No CHECKSUM file listed in ${IMAGES_URL}/"; return 1; }
+            if ! { curl -fsL --proto '=https' --max-time 30 -o "${dir}/CHECKSUM" "${IMAGES_URL}/${sums}" \
+                    && curl -fsL --proto '=https' --max-time 30 -o "${dir}/fedora.gpg" https://fedoraproject.org/fedora.gpg \
+                    && gpg --dearmor < "${dir}/fedora.gpg" > "${dir}/fedora.kbx" \
+                    && gpgv --keyring "${dir}/fedora.kbx" --output "${dir}/verified" "${dir}/CHECKSUM" 2>/dev/null; }; then
+                warn "Could not verify the signature of ${sums}"
+                return 1
+            fi
+            expected=$(sed -n "s/^SHA256 (${name//./\\.}) = \([0-9a-f]\{64\}\)$/\1/p" "${dir}/verified")
+            [[ -n "${expected}" ]] || { warn "${name} is not listed in ${sums}"; return 1; }
+            echo "${expected}  ${file}" | sha256sum -c --quiet - || return 1
+            ;;
+        debian)
+            curl -fsL --proto '=https' --max-time 30 -o "${dir}/SHA512SUMS" "${IMAGES_URL}/SHA512SUMS" \
+                || { warn "Could not download ${IMAGES_URL}/SHA512SUMS"; return 1; }
+            expected=$(awk -v n="${name}" '$2 == n {print $1}' "${dir}/SHA512SUMS")
+            [[ -n "${expected}" ]] || { warn "${name} is not listed in SHA512SUMS"; return 1; }
+            echo "${expected}  ${file}" | sha512sum -c --quiet - || return 1
+            ;;
+        *) return 1 ;;
+    esac
+    info "Checksum verified: ${name}"
 }
 
 # Prints the SSH public key to install, generating VM_SSH_KEY if the user

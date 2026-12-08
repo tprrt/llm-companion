@@ -567,6 +567,11 @@ These options are only valid for ``build``. Other subcommands read the values fr
    ./scripts/vm.sh build --web-port 8080        # host web port  (default: 8080)
    ./scripts/vm.sh build --image /path/to/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
 
+A downloaded image is checked before use: Fedora's against its signed
+CHECKSUM file, with the keys from fedoraproject.org; Debian's against
+``SHA512SUMS``, which Debian does not sign. An image given with ``--image``
+is not checked.
+
 Remote server:
 
 .. code-block:: bash
