@@ -21,7 +21,7 @@
 #     - Ollama listens on localhost:11434
 #     - Open WebUI listens on localhost:3000  (not 8080 — Caddy owns :8080)
 #     - Caddy listens on localhost:8080 and is the only container with a
-#       hostPort published to the outside world.
+#       hostPort published, reached through port 443 (firewall role).
 #
 # Ollama variants (ollama_build_target):
 #   cpu   localhost/ollama-cpu image, 16k default context, no capabilities.
@@ -689,18 +689,12 @@ spec:
           value: ":8923"
         - name: TARGET
           value: "http://localhost:3000"
-        # The default, None, requires Secure cookies; Lax works without TLS.
         - name: COOKIE_SAME_SITE
           value: "Lax"
-{% if llm_tls_hostnames or llm_public_hostname %}
-        # After a challenge, only redirect to the names clients use.
+        # After a challenge, only redirect to the names clients use: on port
+        # 443, and localhost:8080 on the host itself.
         - name: REDIRECT_DOMAINS
-          value: "{{ ((['localhost'] + llm_tls_hostnames) | unique | map('regex_replace', '^(.*:.*)$', '[\\1]') | map('regex_replace', '$', ':8080') | list + ([llm_public_hostname] if llm_public_hostname else [])) | join(',') }}"
-{% else %}
-        # Plain HTTP: browsers drop Secure cookies.
-        - name: COOKIE_SECURE
-          value: "false"
-{% endif %}
+          value: "{{ (['localhost:8080'] + (llm_tls_hostnames | map('regex_replace', '^(.*:.*)$', '[\\1]') | list) + ([llm_public_hostname] if llm_public_hostname else [])) | unique | join(',') }}"
       livenessProbe:
         exec:
           command:
@@ -750,15 +744,8 @@ spec:
         - name: LLM_WEBUI_UPSTREAM
           value: "localhost:8923"
 {% endif %}
-{% if llm_tls_hostnames or llm_public_hostname %}
-        # TLS on: certificates from Caddy's local CA for llm_tls_hostnames
-        # plus localhost, no HTTP-to-HTTPS redirect. Plain HTTP cannot share
-        # port 8080 with the public site. See the placeholders in
-        # caddy/Caddyfile.
-        - name: LLM_AUTO_HTTPS
-          value: "disable_redirects"
-        - name: LLM_TLS
-          value: "tls"
+{% if llm_tls_hostnames %}
+        # Names and IPs for Caddy's local CA certificates, besides localhost.
         - name: LLM_SITE_ADDRESS
           value: "{{ (['localhost'] + llm_tls_hostnames) | unique | map('regex_replace', '^(.*:.*)$', '[\\1]') | map('regex_replace', '$', ':8080') | join(', ') }}"
 {% endif %}
@@ -767,7 +754,8 @@ spec:
           value: "{{ llm_public_hostname }}"
 {% endif %}
       ports:
-        # Publish Caddy's port to the host.
+        # Publish Caddy's port to the host. Outside the host, only connections
+        # redirected from port 443 reach it (firewall role).
         - containerPort: 8080
           hostPort: 8080
           protocol: TCP

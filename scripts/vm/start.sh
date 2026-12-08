@@ -41,10 +41,10 @@ print_ready_banner() {
     api_key="${api_key:-(not found — check \$HOME/llm-setup.log in the VM)}"
 
     banner "llm-companion VM is ready! (${NAME})"
-    echo "  Open WebUI:   http://localhost:${WEB_PORT}"
+    echo "  Open WebUI:   https://localhost:${WEB_PORT}"
     echo "                (create your admin account on first visit)"
     echo ""
-    echo "  Ollama API:   http://localhost:${WEB_PORT}/ollama/v1"
+    echo "  Ollama API:   https://localhost:${WEB_PORT}/ollama/v1"
     # Under systemd, stdout goes to the journal: do not persist the key there.
     if [[ -n "${NOTIFY_SOCKET:-}" ]]; then
         echo "  API key:      in \$HOME/.config/ollama/api-key.env in the VM"
@@ -84,7 +84,7 @@ vm_start() {
     if vm_is_running; then
         warn "VM '${NAME}' already running (pid $(cat "${PID_FILE}"))."
         echo ""
-        echo "  Web UI:   http://localhost:${WEB_PORT}"
+        echo "  Web UI:   https://localhost:${WEB_PORT}"
         echo "  Console:  ./vm.sh console [--name ${NAME}]"
         echo "  Stop:     ./vm.sh stop    [--name ${NAME}]"
         exit 0

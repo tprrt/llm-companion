@@ -135,7 +135,7 @@ launch_qemu() {
         -smbios   "type=1,serial=ds=nocloud"
         # Bind to 127.0.0.1: an empty host address binds 0.0.0.0 on some QEMU
         # builds, exposing guest SSH and Open WebUI to the network.
-        -netdev   "user,id=net0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:${WEB_PORT}-:8080"
+        -netdev   "user,id=net0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:${WEB_PORT}-:443"
         -device   "virtio-net-pci,netdev=net0"
         -display  none
         -serial   "file:${CONSOLE_LOG}"

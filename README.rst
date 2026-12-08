@@ -23,16 +23,15 @@ Stack architecture
 
 .. code-block::
 
-   LAN / VPN clients (browser, OpenCode)    internet (llm_public_hostname)
-     │  :8080, plain HTTP or HTTPS               │  :443 HTTPS, redirected to :8080
-     │  (llm_tls_hostnames)                      │
-     ├───────────────────────────────────────────┘
-     │  firewalld / ufw drop every other inbound connection, except SSH from
-     │  private networks
+   LAN, VPN and internet clients (browser, OpenCode)
+     │  https://llm_public_hostname/ (Let's Encrypt), or llm_tls_hostnames
+     │  (local CA); port 443, redirected to 8080 by the host firewall, which
+     │  drops every other inbound connection, except SSH from private networks
      ▼
    llm-companion Pod: one network namespace, containers talk over localhost
 
-   caddy :8080, the only published port
+   caddy :8080 (HTTPS only), the only published port; outside the host,
+   reachable only through 443
      ├─ /ollama/api/*, /ollama/v1/*   Ollama keys   → ollama :11434
      ├─ /searxng/*                    SearXNG keys  → searxng :8888
      └─ everything else               own login     → open-webui :3000
@@ -60,11 +59,10 @@ Stack architecture
 
 .. warning::
 
-   TLS is **disabled by default** (plain HTTP): the Open WebUI login and the
-   Bearer token cross the network in clear text. Set ``llm_tls_hostnames``
-   (see `Enable HTTPS`_) on any network you do not fully trust. To reach the
-   stack from the internet, use ``llm_public_hostname`` (see
-   `Public access`_), never a plain port forward to 8080.
+   There is no plain HTTP. Until ``llm_public_hostname`` (see
+   `Public access`_) or ``llm_tls_hostnames`` (see `Local CA names`_) is set,
+   the certificate covers only ``localhost``, so the stack is usable only
+   from the host itself or through an SSH tunnel.
 
 ----
 
@@ -467,11 +465,11 @@ Connection info
    * - Service
      - URL / command
    * - Open WebUI
-     - ``http://localhost:8080``
+     - ``https://localhost:8080``
    * - Ollama API
-     - ``http://localhost:8080/ollama/v1``  (Bearer token printed at the end)
+     - ``https://localhost:8080/ollama/v1``  (Bearer token printed at the end)
    * - SearXNG
-     - ``http://localhost:8080/searxng/``
+     - ``https://localhost:8080/searxng/``
    * - SSH
      - ``ssh -p 2222 fedora@127.0.0.1``
 
@@ -479,7 +477,8 @@ Accessing services from a remote server
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 When the VM runs on a remote server (e.g. reachable only over VPN), open an
-SSH local-port-forward so your browser hits the Caddy proxy on port 8080:
+SSH local-port-forward to the VM's web port (8080 on the server, forwarded
+to the VM's port 443):
 
 .. code-block:: bash
 
@@ -495,11 +494,11 @@ All services are then reachable on your local machine:
    * - Service
      - URL
    * - Open WebUI
-     - ``http://localhost:8080``
+     - ``https://localhost:8080``
    * - Ollama API
-     - ``http://localhost:8080/ollama/v1``
+     - ``https://localhost:8080/ollama/v1``
    * - SearXNG
-     - ``http://localhost:8080/searxng/``
+     - ``https://localhost:8080/searxng/``
 
 For convenience, add the forwards to ``~/.ssh/config`` so any ``ssh
 llm-server`` session opens the tunnels automatically:
@@ -599,8 +598,9 @@ Run the Ansible playbook
 The playbook handles everything in order:
 
 - **common**: creates required directories, enables ``loginctl linger``, sets up subuid/subgid
-- **firewall**: drops every inbound connection except port 8080, open to
-  every source or only to ``llm_allowed_networks``, and SSH from
+- **firewall**: drops every inbound connection except port 443, redirected
+  to Caddy's 8080 and open to every source or only to
+  ``llm_allowed_networks``, and SSH from
   ``llm_ssh_allowed_networks``, and outbound ones except DNS, HTTP(S), NTP,
   DHCP and ``llm_egress_ports`` (firewalld on Fedora, in its own
   ``llm-companion`` default zone; ufw on Debian)
@@ -630,7 +630,7 @@ needs, such as git over SSH or NFS:
    llm_egress_ports: ["22/tcp", "2049/tcp"]
 
 Each source address (each /56 for IPv6) may keep ``llm_web_conn_limit``
-connections (64) open to the web port and open ``llm_web_rate_limit`` (120)
+connections (64) open to port 443 and open ``llm_web_rate_limit`` (120)
 new ones a minute, and 10 new SSH connections a minute; further connection
 attempts are dropped. Global limits, 64 times the open and 10 times the new
 connections, apply when a flood from many sources fills the per-source
@@ -639,22 +639,51 @@ nftables table next to firewalld or ufw. They slow down scrapers and floods
 from a few sources; a flood that fills the uplink has to be stopped
 upstream, by the provider or a filtering proxy.
 
-Enable HTTPS
-^^^^^^^^^^^^
+Public access
+^^^^^^^^^^^^^
 
-List the names and addresses clients use to reach the host:
+Clients reach the stack over HTTPS on port 443, which the firewall redirects
+to Caddy's port 8080; other hosts cannot connect to 8080 directly. Plain
+HTTP gets an HTTP 400 reply. The key exchange is the hybrid post-quantum
+X25519MLKEM768, or X25519 for clients whose TLS library has no ML-KEM
+(e.g. OpenSSL before 3.5).
+
+Point a public DNS name to the host, or to the router forwarding TCP port
+443 to it, and set:
+
+.. code-block:: yaml
+
+   llm_public_hostname: "llm.example.org"
+
+Caddy gets a Let's Encrypt certificate for that name through the TLS-ALPN
+challenge, which arrives on port 443; port 80 stays closed. LAN, VPN and
+internet clients all use ``https://llm.example.org/``: on the LAN, the name
+must resolve to the host's LAN address (local DNS) or the router must loop
+connections to its public address back (NAT loopback). With
+``llm_allowed_networks`` set, port 443 is open to those networks only,
+which shuts out the internet unless the list covers it.
+
+The public name refuses Open WebUI sign-ups: until an account exists, the
+first sign-up becomes the admin. Create the admin account through
+``localhost`` first, from the host or through an SSH tunnel
+(``ssh -L 8080:localhost:8080 user@host``, then ``https://localhost:8080``;
+the browser warns about the local CA). Keep Anubis on, and give each API
+client its own key (see `Per-client keys`_), so that a leaked key can be
+revoked alone.
+
+Local CA names
+^^^^^^^^^^^^^^
+
+Without a public DNS name, list the names and addresses clients use:
 
 .. code-block:: yaml
 
    llm_tls_hostnames: ["llm.lan", "192.168.1.100"]
 
-Caddy then serves HTTPS on port 8080 with certificates from its own local CA,
-kept in the ``llm-caddy-data`` volume; plain HTTP requests on that port get
-an HTTP 400 reply. The key exchange is the hybrid post-quantum
-X25519MLKEM768, or X25519 for clients whose TLS library has no ML-KEM
-(e.g. OpenSSL before 3.5).
-Clients connecting through any other name get a TLS error. Export the CA
-certificate once the service is up, and make each client trust it:
+Caddy serves them with certificates from its own local CA, kept in the
+``llm-caddy-data`` volume. Clients connecting through any other name get a
+TLS error. Export the CA certificate once the service is up, and make each
+client trust it:
 
 .. code-block:: bash
 
@@ -668,33 +697,8 @@ certificate once the service is up, and make each client trust it:
    export NODE_EXTRA_CA_CERTS=/path/to/llm-companion-ca.crt
 
 Browsers may need the certificate imported into their own store. Then use
-``https://`` URLs, e.g. ``"baseURL": "https://llm.lan:8080/ollama/v1"`` in
-``opencode.json``. ``check-services.sh`` and ``functional-tests.sh`` detect
-HTTPS on their own.
-
-Public access
-^^^^^^^^^^^^^
-
-Point a public DNS name to the host (or to the router forwarding TCP port
-443 to it) and set:
-
-.. code-block:: yaml
-
-   llm_public_hostname: "llm.example.org"
-
-Caddy gets a Let's Encrypt certificate for that name through the TLS-ALPN
-challenge, which reaches it on port 443; port 80 stays closed. The firewall
-redirects port 443 to 8080, from ``llm_allowed_networks`` only when it is
-set. Clients use ``https://llm.example.org/`` without a port, and need no
-extra CA. TLS is then on for the LAN site too: without ``llm_tls_hostnames``
-it serves only ``localhost``, so LAN clients use the public name, through
-local DNS or the router's NAT loopback.
-
-The public site refuses Open WebUI sign-ups: until an account exists, the
-first sign-up becomes the admin. Create the admin account through the LAN
-site or ``localhost`` first. Keep Anubis on, and give each API client its
-own key (see `Per-client keys`_), so that a leaked key can be revoked
-alone.
+e.g. ``"baseURL": "https://llm.lan/ollama/v1"`` in ``opencode.json``. Both
+variables can be set together.
 
 Anubis
 ^^^^^^
@@ -706,9 +710,8 @@ clients that do not claim to be a browser, such as curl, pass unchallenged.
 The ``/ollama/`` and ``/searxng/`` routes skip Anubis and keep their Bearer
 keys.
 
-With ``llm_tls_hostnames`` or ``llm_public_hostname`` set, Anubis only
-redirects back to those names after a challenge. Without them, it redirects
-to any host.
+After a challenge, Anubis only redirects back to ``llm_public_hostname``,
+``llm_tls_hostnames`` and ``localhost:8080``.
 
 To leave Anubis out:
 
@@ -766,19 +769,19 @@ Verify the proxy
    KEY=$(grep OLLAMA_API_KEY ~/.config/ollama/api-key.env | cut -d= -f2-)
 
    # Should return model list JSON
-   curl -s -H "Authorization: Bearer $KEY" http://localhost:8080/ollama/api/tags | python3 -m json.tool
+   curl -sk -H "Authorization: Bearer $KEY" https://localhost:8080/ollama/api/tags | python3 -m json.tool
 
    # Should return 401
-   curl -s http://localhost:8080/ollama/api/tags
+   curl -sk https://localhost:8080/ollama/api/tags
 
    # Open WebUI (no auth at proxy level — Open WebUI has its own login)
-   curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/
+   curl -sk -o /dev/null -w "%{http_code}" https://localhost:8080/
    # Expected: 200
 
    # SearXNG (its own Bearer token)
    SKEY=$(grep SEARXNG_API_KEY ~/.config/ollama/searxng-api-key.env | cut -d= -f2-)
-   curl -s -H "Authorization: Bearer $SKEY" \
-       'http://localhost:8080/searxng/search?q=test&format=json' | python3 -m json.tool
+   curl -sk -H "Authorization: Bearer $SKEY" \
+       'https://localhost:8080/searxng/search?q=test&format=json' | python3 -m json.tool
 
 Functional tests
 ^^^^^^^^^^^^^^^^
@@ -813,7 +816,7 @@ Configure OpenCode
          "npm": "@ai-sdk/openai-compatible",
          "name": "Ollama",
          "options": {
-           "baseURL": "http://<server-ip>:8080/ollama/v1",
+           "baseURL": "https://<host>/ollama/v1",
            "headers": {
              "Authorization": "Bearer sk-ollama-<your-key>"
            }
@@ -827,8 +830,8 @@ Configure OpenCode
      }
    }
 
-Replace ``<server-ip>`` with your LAN IP or Tailscale/WireGuard address, and
-``http`` with ``https`` if you enabled HTTPS.
+Replace ``<host>`` with ``llm_public_hostname`` or one of
+``llm_tls_hostnames``.
 
 To add cloud fallbacks, extend the ``provider`` block:
 
@@ -1122,12 +1125,12 @@ Useful commands
 
    # Test SearXNG via Caddy proxy (SearXNG Bearer token required)
    SKEY=$(grep SEARXNG_API_KEY ~/.config/ollama/searxng-api-key.env | cut -d= -f2-)
-   curl -s -H "Authorization: Bearer $SKEY" \
-       'http://localhost:8080/searxng/search?q=test&format=json' | head -c 200
+   curl -sk -H "Authorization: Bearer $SKEY" \
+       'https://localhost:8080/searxng/search?q=test&format=json' | head -c 200
 
    # Test auth
    KEY=$(grep OLLAMA_API_KEY ~/.config/ollama/api-key.env | cut -d= -f2-)
-   curl -s -H "Authorization: Bearer $KEY" http://localhost:8080/ollama/api/tags
+   curl -sk -H "Authorization: Bearer $KEY" https://localhost:8080/ollama/api/tags
 
    # SELinux denials
    sudo ausearch -m avc -ts recent | tail -30
@@ -1201,14 +1204,16 @@ SSH into the VM and run the pull script directly:
    export XDG_RUNTIME_DIR=/run/user/$(id -u)
    systemctl --user status llm-companion
 
-**Port 8080 unreachable from LAN**
+**Port 443 unreachable from other hosts**
 
 .. code-block:: bash
 
+   sudo nft list chain inet llm_companion prerouting   # the 443 redirect
    sudo firewall-cmd --get-active-zones  # the interface must be in llm-companion
-   sudo firewall-cmd --zone=llm-companion --list-all   # 8080/tcp, unless restricted
    sudo ufw status verbose               # Debian
-   curl http://localhost:8080/           # verify Caddy responds
+   curl -k https://localhost:8080/       # verify Caddy responds
+
+Port 8080 is dropped for other hosts by design: use 443.
 
 If ``llm_allowed_networks`` is set, the client's address must be in one of
 the listed networks. An interface that NetworkManager binds to another zone

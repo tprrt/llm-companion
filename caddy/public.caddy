@@ -14,8 +14,8 @@
 			alt_tlsalpn_port 8080
 		}
 	}
-	# No sign-ups from the internet: until the first account exists, sign-up
-	# creates the admin. Create it through the LAN site.
+	# No sign-ups through this name: until the first account exists, sign-up
+	# creates the admin. Create it through localhost (or llm_tls_hostnames).
 	@signup path /api/v1/auths/signup*
 	handle @signup {
 		respond "Forbidden" 403

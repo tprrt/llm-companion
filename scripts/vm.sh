@@ -43,7 +43,7 @@
 #   --cpus N            Number of vCPUs                        (default: 4)
 #   --disk GB           Overlay disk size in GB                (default: 40)
 #   --ssh-port PORT     Host port → guest:22                   (default: 2222)
-#   --web-port PORT     Host port → guest:8080                 (default: 8080)
+#   --web-port PORT     Host port → guest:443                  (default: 8080)
 #   --image PATH        Cloud Base qcow2 image (auto-downloaded if absent)
 #
 # Typical workflow:

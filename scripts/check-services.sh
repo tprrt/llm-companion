@@ -14,7 +14,7 @@
 #   Ollama, Open WebUI, Open Terminal, SearXNG, Tika, PostgreSQL, Caddy,
 #   and Anubis unless llm_anubis is false → healthy / unhealthy
 #
-# Via Caddy (:8080, the only published port; HTTPS when TLS is on):
+# Via Caddy (HTTPS on :8080, which the host reaches directly):
 #   Open WebUI    localhost:8080   GET /health         → HTTP 200
 #   Ollama        localhost:8080   GET /ollama/api/tags → HTTP 200 (Bearer token)
 #   SearXNG       localhost:8080   GET /searxng/        → HTTP 200 (SearXNG key)
@@ -30,14 +30,10 @@ GREEN='\033[0;32m'; RED='\033[0;31m'; CYAN='\033[0;36m'; NC='\033[0m'
 OLLAMA_API_KEY=$(grep -s OLLAMA_API_KEY "$HOME/.config/ollama/api-key.env" | cut -d= -f2- || true)
 SEARXNG_API_KEY=$(grep -s SEARXNG_API_KEY "$HOME/.config/ollama/searxng-api-key.env" | cut -d= -f2- || true)
 
-# Caddy serves HTTPS on :8080 when llm_tls_hostnames is set. -k because the
-# certificate comes from Caddy's own local CA and this only talks to localhost.
-BASE_URL="http://localhost:8080"
-TLS_OPTS=()
-if curl -sk -o /dev/null --connect-timeout 3 https://localhost:8080/ 2>/dev/null; then
-    BASE_URL="https://localhost:8080"
-    TLS_OPTS=(-k)
-fi
+# Caddy's own port, reachable from the host itself. -k because the localhost
+# certificate comes from Caddy's local CA.
+BASE_URL="https://localhost:8080"
+TLS_OPTS=(-k)
 
 # Reads Podman's native health state for a container (derived from livenessProbe).
 # Status values: healthy | unhealthy | starting | none | unknown

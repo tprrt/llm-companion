@@ -189,7 +189,7 @@ vm_status() {
     if vm_is_running; then
         info "VM '${NAME}' is running (pid $(cat "${PID_FILE}"))."
         echo ""
-        echo "  Web UI:   http://localhost:${WEB_PORT}"
+        echo "  Web UI:   https://localhost:${WEB_PORT}"
         echo "  Console:  ./vm.sh console [--name ${NAME}]"
         echo "  Logs:     ./vm.sh logs    [--name ${NAME}]"
         echo "  Stop:     ./vm.sh stop    [--name ${NAME}]"

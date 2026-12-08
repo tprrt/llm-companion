@@ -4,30 +4,15 @@
 	# Disable the admin API — not needed for this setup.
 	admin off
 
-	# Plain HTTP by default. With TLS on (llm_tls_hostnames or
-	# llm_public_hostname in Ansible), the pod sets
-	# LLM_AUTO_HTTPS=disable_redirects: certificates, but no HTTP-to-HTTPS
-	# redirect, since both would need port 8080.
-	auto_https {$LLM_AUTO_HTTPS:off}
-}
-
-# TLS settings, imported by name from LLM_TLS: "plain" (default) or "tls".
-(plain) {
-}
-
-(tls) {
-	tls internal {
-		# Hybrid post-quantum key exchange first; X25519 for clients whose
-		# TLS library has no ML-KEM.
-		curves x25519mlkem768 x25519
-	}
+	# HTTPS only: no HTTP listener for redirects.
+	auto_https disable_redirects
 }
 
 # Routes shared by the site below and the public site (public.caddy).
 (routes) {
 	# ── Ollama API — Bearer token protected ────────────────────────────
 	# Prefixed with /ollama/ to avoid conflicting with Open WebUI's own /api/.
-	# Clients: use http://<host>:8080/ollama/api/ and /ollama/v1/
+	# Clients: use https://<host>/ollama/api/ and /ollama/v1/
 	@ollama_api {
 		path /ollama/api /ollama/api/* /ollama/v1 /ollama/v1/*
 	}
@@ -51,7 +36,7 @@
 	}
 
 	# ── SearXNG — Bearer token protected ──────────────────────────────
-	# Clients: use http://<host>:8080/searxng/ with the SearXNG API key,
+	# Clients: use https://<host>/searxng/ with the SearXNG API key,
 	# which is separate from the Ollama one.
 	@searxng {
 		path /searxng /searxng/*
@@ -87,11 +72,14 @@
 	}
 }
 
-# Site address: ":8080" (plain HTTP, any host name) by default. With TLS on,
-# LLM_SITE_ADDRESS lists localhost and the llm_tls_hostnames names and IPs
-# to issue local CA certificates for, each with :8080.
-{$LLM_SITE_ADDRESS::8080} {
-	# WARNING: without TLS, logins and tokens cross the network in clear text.
-	import {$LLM_TLS:plain}
+# Caddy listens on 8080; the host redirects port 443 to it. LLM_SITE_ADDRESS
+# lists localhost and the llm_tls_hostnames names and IPs, each with :8080,
+# which get certificates from Caddy's local CA.
+{$LLM_SITE_ADDRESS:localhost:8080} {
+	tls internal {
+		# Hybrid post-quantum key exchange first; X25519 for clients whose
+		# TLS library has no ML-KEM.
+		curves x25519mlkem768 x25519
+	}
 	import routes
 }

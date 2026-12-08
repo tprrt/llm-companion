@@ -9,7 +9,7 @@
 # HTTP 200 through Caddy). This script proves each service actually works:
 # real inference through Ollama, a real search through SearXNG, real auth
 # enforcement at the Caddy layer, real Ollama connectivity from inside
-# the Open WebUI container and, with TLS on, the post-quantum key exchange.
+# the Open WebUI container and the post-quantum key exchange.
 #
 # Self-contained: no sourcing, no sibling-file dependency, so it can run
 # directly on a deployed host or be piped over ssh to one that doesn't have
@@ -38,14 +38,10 @@ GREEN='\033[0;32m'; RED='\033[0;31m'; CYAN='\033[0;36m'; NC='\033[0m'
 
 OLLAMA_API_KEY=$(grep -s OLLAMA_API_KEY "$HOME/.config/ollama/api-key.env" | cut -d= -f2- || true)
 SEARXNG_API_KEY=$(grep -s SEARXNG_API_KEY "$HOME/.config/ollama/searxng-api-key.env" | cut -d= -f2- || true)
-# Caddy serves HTTPS on :8080 when llm_tls_hostnames is set. -k because the
-# certificate comes from Caddy's own local CA and this only talks to localhost.
-BASE_URL="http://localhost:8080"
-TLS_OPTS=()
-if curl -sk -o /dev/null --connect-timeout 3 https://localhost:8080/ 2>/dev/null; then
-    BASE_URL="https://localhost:8080"
-    TLS_OPTS=(-k)
-fi
+# Caddy's own port, reachable from the host itself. -k because the localhost
+# certificate comes from Caddy's local CA.
+BASE_URL="https://localhost:8080"
+TLS_OPTS=(-k)
 
 if [[ -z "${OLLAMA_API_KEY}" ]]; then
     printf 'WARNING: no OLLAMA_API_KEY found at %s/.config/ollama/api-key.env — the authenticated Ollama checks below will fail with HTTP 401.\n' "${HOME}" >&2
@@ -286,10 +282,9 @@ step_auth() {
     expect_401 "Auth — Ollama key rejected by SearXNG" "${BASE_URL}/searxng/" "${OLLAMA_API_KEY}"
 }
 
-# With TLS on, clients that support it must get the hybrid post-quantum
-# key exchange. Needs OpenSSL 3.5 or later on this host.
+# Clients that support it must get the hybrid post-quantum key exchange.
+# Needs OpenSSL 3.5 or later on this host.
 step_tls() {
-    [[ "${BASE_URL}" == https://* ]] || return 0
     printf '%b── TLS key exchange ────────────────────────────────%b\n' "${CYAN}" "${NC}"
 
     local name="TLS — X25519MLKEM768 negotiated" out
