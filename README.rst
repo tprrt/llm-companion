@@ -896,17 +896,12 @@ Run the Ansible playbook
    ansible-playbook -i ansible/inventory/hosts.yml ansible/site.yml \
        -e "ollama_build_target=rocm"
 
-This builds ``localhost/ollama-rocm:latest`` and deploys the ROCm variant of
-the stack manifest, which sets ``ROCR_VISIBLE_DEVICES=all`` and
-``securityContext.privileged: true`` for ``/dev/kfd`` + ``/dev/dri`` access.
-
-.. warning::
-
-   The ROCm variant runs the Ollama container in **privileged mode**.
-   This is required for AMD GPU access (``/dev/kfd``, ``/dev/dri``) but
-   bypasses most kernel namespace isolation — a compromised container
-   process can affect the host. Only deploy the ROCm variant on a
-   dedicated, trusted host that is not shared with other workloads.
+This builds ``localhost/ollama-rocm:latest``, writes a CDI spec
+(``/etc/cdi/amd.yaml``) for ``/dev/kfd`` and the ``/dev/dri`` nodes, and
+deploys the ROCm variant of the stack manifest, which requests them with
+``resources.limits."amd.com/gpu=all": 1`` and keeps your ``render`` and
+``video`` groups in the pod. On Fedora it also turns on the SELinux boolean
+``container_use_devices``. Re-run the playbook after adding a GPU.
 
 If your card needs ``HSA_OVERRIDE_GFX_VERSION``, set
 ``ollama_hsa_override_gfx_version`` (e.g. ``"11.0.0"``) in
@@ -968,8 +963,7 @@ Toolkit, generates a CDI spec, and deploys the CUDA variant of the stack
 manifest, which requests the GPU via
 ``resources.limits."nvidia.com/gpu=all": 1``.
 
-Unlike the ROCm variant, this does **not** run the container in privileged
-mode — CDI grants access to only the GPU device, not the whole host.
+As with ROCm, CDI grants access to the GPU devices only, not the whole host.
 
 Pull GPU models
 ^^^^^^^^^^^^^^^

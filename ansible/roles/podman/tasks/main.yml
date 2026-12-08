@@ -144,6 +144,71 @@
   when: ollama_build_target == 'cuda'
   changed_when: false
 
+# ── AMD GPU devices (ROCm only) ───────────────────────────────────────────────
+# A CDI spec for /dev/kfd and the /dev/dri nodes present now, which the rocm
+# stack manifest requests as amd.com/gpu=all instead of a privileged
+# container. Re-run the playbook after adding a GPU.
+- name: Look for the AMD GPU compute device
+  ansible.builtin.stat:
+    path: /dev/kfd
+  register: podman_kfd_check
+  when: ollama_build_target == 'rocm'
+
+- name: Check that the AMD GPU compute device exists
+  ansible.builtin.assert:
+    that: podman_kfd_check.stat.exists
+    fail_msg: >-
+      /dev/kfd is missing: the amdgpu driver is not loaded, or this host has
+      no AMD GPU. Use ollama_build_target=cpu or cuda instead.
+    quiet: true
+  when: ollama_build_target == 'rocm'
+
+- name: Find the DRM device nodes
+  ansible.builtin.find:
+    paths: /dev/dri
+    patterns: ["card*", "renderD*"]
+    file_type: any
+  register: podman_dri_nodes
+  when: ollama_build_target == 'rocm'
+
+- name: Write the CDI spec for AMD GPUs
+  ansible.builtin.copy:
+    dest: /etc/cdi/amd.yaml
+    content: |
+      # Written by the llm-companion playbook (podman role).
+      cdiVersion: "0.6.0"
+      kind: amd.com/gpu
+      devices:
+        - name: all
+          containerEdits:
+            deviceNodes:
+              - path: /dev/kfd
+      {% for node in podman_dri_nodes.files | map(attribute='path') | sort %}
+              - path: {{ node }}
+      {% endfor %}
+    mode: "0644" # NOSONAR — CDI specs are read by every user's Podman
+  become: true
+  when: ollama_build_target == 'rocm'
+  notify: llm-companion changed
+
+# /dev/kfd is labelled hsa_device_t, which container_use_dri_devices does not
+# cover: without this boolean, SELinux denies it to the container.
+- name: Check SELinux boolean container_use_devices (RedHat, ROCm)
+  ansible.builtin.command:
+    cmd: getsebool container_use_devices
+  when: ollama_build_target == 'rocm' and ansible_facts['os_family'] == "RedHat"
+  register: podman_sebool_devices
+  changed_when: false
+
+- name: Enable SELinux boolean container_use_devices (RedHat, ROCm)
+  ansible.builtin.command:
+    cmd: setsebool -P container_use_devices on
+  become: true
+  when: >-
+    ollama_build_target == 'rocm' and ansible_facts['os_family'] == "RedHat"
+    and 'on' not in podman_sebool_devices.stdout
+  changed_when: true
+
 # ── Build Ollama image ────────────────────────────────────────────────────────
 # The image is labelled with the checksum of the Dockerfile it was built from,
 # so that bumping the base image in the Dockerfile triggers a rebuild on the
