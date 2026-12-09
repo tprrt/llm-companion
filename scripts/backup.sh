@@ -85,7 +85,13 @@ restic cat config >/dev/null 2>&1 || restic init
 restic backup --tag llm-companion,"${kind}" "${staging}"
 # shellcheck disable=SC2086  # the retention holds several options
 restic forget --tag llm-companion,"${kind}" --prune ${forget}
-restic check
+# Nightly, also read back a random tenth of the stored data, to find data
+# that can no longer be read before a restore needs it.
+if [[ "${kind}" == nightly ]]; then
+    restic check --read-data-subset=10%
+else
+    restic check
+fi
 
 # The URL holds the monitor's token: pass it on stdin, not in curl's argv.
 if [[ "${kind}" == nightly && -n "${LLM_BACKUP_PING_URL:-}" ]]; then

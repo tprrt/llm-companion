@@ -1052,7 +1052,9 @@ Open Terminal's home, the agents' scratch space.
 Snapshots are taken:
 
 - every night, by ``llm-companion-backup.timer`` (04:00 by default), tagged
-  ``nightly``; 7 daily, 4 weekly and 6 monthly ones are kept.
+  ``nightly``; 7 daily, 4 weekly and 6 monthly ones are kept. Each night
+  also reads back a random tenth of the stored data, so that data that can
+  no longer be read fails the backup and stops its ping.
 - before the playbook restarts the stack for a change to the manifest, the
   secrets, the Quadlet unit or the Ollama image, tagged ``pre-update``; the
   newest ``llm_backup_keep`` (3) are kept. If this backup fails, the play
