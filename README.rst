@@ -123,6 +123,7 @@ Directory layout
    │   ├── generate-api-key.sh       # Create Bearer token for the Caddy proxy
    │   ├── check-services.sh         # Health checks for the stack
    │   ├── backup.sh                 # Back up into a restic repository
+   │   ├── restore-drill.sh          # Restore a snapshot into a VM and check it
    │   ├── functional-tests.sh       # On-demand behavioral checks (real inference, search, auth)
    │   ├── render-stack.sh           # Render kube/stack.yml.j2 by hand for podman kube play
    │   └── bench-models.py           # Measure model speed, memory, tool calls and image input
@@ -1114,22 +1115,71 @@ earlier release after an upgrade, check out the earlier release, run the
 playbook, then restore the ``pre-update`` snapshot taken before the upgrade
 as above.
 
-Rehearsing an upgrade
-~~~~~~~~~~~~~~~~~~~~~
+Restore drill
+~~~~~~~~~~~~~
 
-To try a release on a copy of the data first, build a VM with the release
-the host runs (`Deploy in a QEMU/KVM VM`_), restore a snapshot into it as on a new
-host, then check out the new release, run the playbook against the VM and
-check it:
+``scripts/restore-drill.sh`` proves that a snapshot can be restored. It
+runs on a machine with KVM and this repository, restores the snapshot
+there, so that the repository password stays on that machine, builds a VM
+(`Deploy in a QEMU/KVM VM`_), restores the secrets and volumes into it as on
+a new host, then checks that the services are healthy, that the backed-up
+admin password signs in and that Open WebUI opens PostgreSQL. It fails at
+the first error and deletes the VM. Building the VM takes most of its run
+time.
 
 .. code-block:: bash
 
-   ./scripts/vm.sh build --name staging && ./scripts/vm.sh start --name staging
-   # Copy the repository and its password into the VM, restore as above.
+   export RESTIC_REPOSITORY=sftp:user@server:/home/user/llm-companion-backups/restic
+   export RESTIC_PASSWORD_FILE=~/.config/llm-companion/restic-password
+   ./scripts/restore-drill.sh                     # latest snapshot
+   ./scripts/restore-drill.sh --snapshot <id>     # restic snapshots lists them
+
+Check out the release the host runs first: the VM is built from the
+checkout. To run the drill every month, add a user timer on that machine;
+with an ``sftp:`` repository, its SSH key must log in to the server without
+a prompt, and the server's host key must be in ``~/.ssh/known_hosts``:
+
+.. code-block:: ini
+
+   # ~/.config/systemd/user/llm-restore-drill.service
+   [Service]
+   Type=oneshot
+   TimeoutStartSec=1h
+   Environment=NO_COLOR=1
+   Environment=RESTIC_REPOSITORY=sftp:user@server:/home/user/llm-companion-backups/restic
+   Environment=RESTIC_PASSWORD_FILE=%h/.config/llm-companion/restic-password
+   ExecStart=%h/llm-companion/scripts/restore-drill.sh
+
+   # ~/.config/systemd/user/llm-restore-drill.timer
+   [Timer]
+   OnCalendar=monthly
+   Persistent=true
+
+   [Install]
+   WantedBy=timers.target
+
+Enable it with ``systemctl --user enable --now llm-restore-drill.timer``;
+failures are in ``journalctl --user -u llm-restore-drill``.
+
+Rehearsing an upgrade
+~~~~~~~~~~~~~~~~~~~~~
+
+To try a release on a copy of the data first, run the drill with the
+release the host runs and keep its VM, then check out the new release, run
+the playbook against the VM and check it:
+
+.. code-block:: bash
+
+   ./scripts/restore-drill.sh --keep              # VM "drill", SSH on port 2224
    git checkout <new release>
-   ansible-playbook -i <inventory with the VM, port 2222> ansible/site.yml
-   ./scripts/vm.sh check --name staging
-   ./scripts/vm.sh functional-check --name staging
+   # Keep the VM's backups and pings away from the production repository
+   # and monitors, as the drill does:
+   ansible-playbook -i <inventory with the VM: 127.0.0.1, port 2224> ansible/site.yml \
+       -e llm_backup_schedule= -e llm_backup_ping_url= -e llm_healthcheck_url= \
+       -e llm_public_hostname= -e 'llm_backup_restic_repository={{ llm_backup_dir }}/restic'
+   ./scripts/vm.sh check --name drill
+   ./scripts/vm.sh functional-check --name drill
+   ./scripts/vm.sh clean --name drill
 
 Health check
 ~~~~~~~~~~~~
