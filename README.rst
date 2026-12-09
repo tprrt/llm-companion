@@ -1140,6 +1140,17 @@ healthchecks.io or an Uptime Kuma push monitor then alerts when the requests
 stop, which also covers a host that is down or offline. Give the monitor a
 grace time longer than the nightly backup's stop.
 
+The stack exports no metrics: this check and its ping are its monitoring.
+
+Logs
+~~~~
+
+The containers and the units log to the user's journal: ``journalctl
+--user``, which ``podman logs`` also reads. journald keeps it in
+``/var/log/journal`` and by default limits it by size only, to 10 % of the
+file system and at most 4 GiB. To also limit its age, set
+``MaxRetentionSec=`` in ``/etc/systemd/journald.conf``.
+
 Open WebUI keeps its settings in its database and reads its environment
 only on first start, so the stack writes the settings it manages into that
 database on every start: the task model and the embedding model, web search
