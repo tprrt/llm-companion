@@ -1112,6 +1112,23 @@ earlier release after an upgrade, check out the earlier release, run the
 playbook, then restore the ``pre-update`` snapshot taken before the upgrade
 as above.
 
+Rehearsing an upgrade
+~~~~~~~~~~~~~~~~~~~~~
+
+To try a release on a copy of the data first, build a VM with the release
+the host runs (`Deploy in a QEMU/KVM VM`_), restore a snapshot into it as on a new
+host, then check out the new release, run the playbook against the VM and
+check it:
+
+.. code-block:: bash
+
+   ./scripts/vm.sh build --name staging && ./scripts/vm.sh start --name staging
+   # Copy the repository and its password into the VM, restore as above.
+   git checkout <new release>
+   ansible-playbook -i <inventory with the VM, port 2222> ansible/site.yml
+   ./scripts/vm.sh check --name staging
+   ./scripts/vm.sh functional-check --name staging
+
 Health check
 ~~~~~~~~~~~~
 
