@@ -122,7 +122,7 @@ Directory layout
    │   ├── pull-models.sh            # Hardware-aware model pull + variant creation
    │   ├── generate-api-key.sh       # Create Bearer token for the Caddy proxy
    │   ├── check-services.sh         # Health checks for the stack
-   │   ├── backup.sh                 # Nightly backup into a restic repository
+   │   ├── backup.sh                 # Back up into a restic repository
    │   ├── functional-tests.sh       # On-demand behavioral checks (real inference, search, auth)
    │   ├── render-stack.sh           # Render kube/stack.yml.j2 by hand for podman kube play
    │   └── bench-models.py           # Measure model speed, memory, tool calls and image input
@@ -1034,9 +1034,11 @@ Updating the stack
    # Re-run the playbook to pick up any changes (idempotent):
    ansible-playbook -i ansible/inventory/hosts.yml ansible/site.yml
 
-When the run changes the stack manifest, the secrets, the Quadlet unit or the
-Ollama image, the playbook stops a running service and archives to
-``~/llm-companion-backups/``:
+Backups
+~~~~~~~
+
+Backups go to a `restic <https://restic.net/>`_ repository, which encrypts,
+deduplicates and prunes them. Each snapshot holds:
 
 - the Open WebUI volume (users, chats, settings)
 - the pgvector volume (document vectors)
@@ -1044,13 +1046,46 @@ Ollama image, the playbook stops a running service and archives to
 - ``~/.config/ollama`` (keys and passwords: the pgvector volume can only be
   opened with the password it was created with)
 
-It then starts the service again, and keeps the newest ``llm_backup_keep``
-(3) archives of each. Models are not backed up: pull them again with
-``pull-models.sh``. Nor is Open Terminal's home, the agents' scratch space.
+Models are not backed up: pull them again with ``pull-models.sh``. Nor is
+Open Terminal's home, the agents' scratch space.
 
-To restore, replace the volumes rather than import over them: files the
-archive does not have, such as newer PostgreSQL WAL, would stay. In
-``~/llm-companion-backups/``:
+Snapshots are taken:
+
+- every night, by ``llm-companion-backup.timer`` (04:00 by default), tagged
+  ``nightly``; 7 daily, 4 weekly and 6 monthly ones are kept.
+- before the playbook restarts the stack for a change to the manifest, the
+  secrets, the Quadlet unit or the Ollama image, tagged ``pre-update``; the
+  newest ``llm_backup_keep`` (3) are kept. If this backup fails, the play
+  stops with the service stopped, before the new release touches the data.
+  Fix the repository, or its setting and re-run the playbook, which leaves
+  the service stopped; then run ``~/.local/bin/llm-companion-backup.sh
+  pre-update`` and start the service.
+
+The service stops for about a minute while the volumes are exported. The
+repository is ``~/llm-companion-backups/restic`` unless
+``llm_backup_restic_repository`` names another, e.g. ``sftp:user@host:/path``
+or an S3 bucket, with its credentials in ``~/.config/ollama/restic.env``.
+Keep a copy of the repository password, ``~/.config/ollama/restic-password``,
+off the host: without it the backups cannot be read. Earlier releases saved
+unencrypted ``llm-*-<timestamp>.tar`` archives in
+``~/llm-companion-backups/``, which are no longer pruned: delete them once
+``restic snapshots`` lists a snapshot. Set
+``llm_backup_ping_url`` to a dead-man monitor's URL to be alerted when the
+nightly backups stop.
+
+.. code-block:: bash
+
+   systemctl --user start llm-companion-backup   # back up now
+   journalctl --user -u llm-companion-backup     # last runs
+   export RESTIC_REPOSITORY=~/llm-companion-backups/restic
+   export RESTIC_PASSWORD_FILE=~/.config/ollama/restic-password
+   restic snapshots                              # --tag pre-update for those only
+   restic restore <snapshot> --target /tmp/llm-restore
+
+The archives are restored under ``/tmp/llm-restore``, in the path the backup
+ran from (``home/<user>/.cache/llm-companion-backup/``). To restore them,
+replace the volumes rather than import over them: files the archive does not
+have, such as newer PostgreSQL WAL, would stay. In that directory:
 
 .. code-block:: bash
 
@@ -1058,7 +1093,7 @@ archive does not have, such as newer PostgreSQL WAL, would stay. In
    for v in llm-open-webui-data llm-pgvector-data llm-caddy-data; do
        podman volume rm -f "$v"
        podman volume create "$v"
-       podman volume import "$v" "$v-<timestamp>.tar"
+       podman volume import "$v" "$v.tar"
    done
    systemctl --user start llm-companion
 
@@ -1069,40 +1104,13 @@ generates new ones that do not match the restored volumes. Run
 
 .. code-block:: bash
 
-   mkdir -p ~/.config && tar -C ~/.config -xf llm-secrets-<timestamp>.tar
+   mkdir -p ~/.config && tar -C ~/.config -xf llm-secrets.tar
    ansible-playbook ... ansible/site.yml
 
 Open WebUI and PostgreSQL migrate their data forward only. To go back to an
 earlier release after an upgrade, check out the earlier release, run the
-playbook, then restore the volumes archived before the upgrade as above.
-
-Nightly backups
-~~~~~~~~~~~~~~~
-
-A user timer (``llm-companion-backup.timer``, at 04:00 by default) saves the
-same data into a `restic <https://restic.net/>`_ repository, which encrypts
-it, deduplicates it and keeps 7 daily, 4 weekly and 6 monthly snapshots. The
-service stops for about a minute while the volumes are exported. The
-repository is ``~/llm-companion-backups/restic`` unless
-``llm_backup_restic_repository`` names another, e.g. ``sftp:user@host:/path``
-or an S3 bucket, with its credentials in ``~/.config/ollama/restic.env``.
-
-The repository password is in ``~/.config/ollama/restic-password``. Keep a
-copy of it off the host: without it the backups cannot be read.
-
-.. code-block:: bash
-
-   systemctl --user start llm-companion-backup   # back up now
-   journalctl --user -u llm-companion-backup     # last runs
-   export RESTIC_REPOSITORY=~/llm-companion-backups/restic
-   export RESTIC_PASSWORD_FILE=~/.config/ollama/restic-password
-   restic snapshots
-   restic restore latest --target /tmp/llm-restore
-
-The restored archives are under ``/tmp/llm-restore`` in the path the backup
-ran from (``~/.cache/llm-companion-backup/``), named without a timestamp;
-restore them as above. Set ``llm_backup_ping_url`` to a dead-man monitor's
-URL to be alerted when backups stop.
+playbook, then restore the ``pre-update`` snapshot taken before the upgrade
+as above.
 
 Health check
 ~~~~~~~~~~~~

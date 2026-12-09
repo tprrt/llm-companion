@@ -5,28 +5,52 @@
 # =============================================================================
 # backup.sh — Back up the llm-companion data into a restic repository
 #
-# Run by the llm-companion-backup systemd user timer, which the backup role
-# installs. Stops the service while it exports the data volumes, so that the
-# SQLite and PostgreSQL files are consistent, then starts it again; also
-# archives ~/.config/ollama, without which the pgvector volume cannot be
-# opened on another host. Sends the result to restic, then applies the
-# retention policy.
+# Usage: backup.sh nightly|pre-update
 #
-# Environment (set by the unit):
-#   RESTIC_REPOSITORY, RESTIC_PASSWORD_FILE   restic's own variables
-#   LLM_BACKUP_VOLUMES   space-separated Podman volumes to export
-#   LLM_BACKUP_FORGET    restic forget options, e.g. "--keep-daily 7"
-#   LLM_BACKUP_PING_URL  optional URL to request after a successful backup
+# nightly runs from the llm-companion-backup timer; pre-update runs from the
+# playbook before it restarts the stack. Stops a running service while it
+# exports the data volumes, so that the SQLite and PostgreSQL files are
+# consistent, then starts it again; also archives ~/.config/ollama, without
+# which the pgvector volume cannot be opened on another host. Sends the
+# result to restic, tagged with the kind, then applies that kind's retention.
+#
+# Settings: ~/.config/ollama/backup.env, written by the playbook, and
+# ~/.config/ollama/restic.env, the repository's credentials, if any.
 # =============================================================================
 
 set -euo pipefail
 
-: "${RESTIC_REPOSITORY:?}" "${RESTIC_PASSWORD_FILE:?}" "${LLM_BACKUP_VOLUMES:?}" "${LLM_BACKUP_FORGET:?}"
+kind=${1:-}
+case "${kind}" in
+    nightly | pre-update) ;;
+    *) echo "Usage: $0 nightly|pre-update" >&2; exit 2 ;;
+esac
+
+set -a
+# shellcheck source=/dev/null
+. "${HOME}/.config/ollama/backup.env"
+# shellcheck source=/dev/null
+[[ -f "${HOME}/.config/ollama/restic.env" ]] && . "${HOME}/.config/ollama/restic.env"
+set +a
+: "${RESTIC_REPOSITORY:?}" "${RESTIC_PASSWORD_FILE:?}" "${LLM_BACKUP_VOLUMES:?}"
+
+if [[ "${kind}" == nightly ]]; then
+    forget=${LLM_BACKUP_FORGET_NIGHTLY:?}
+else
+    forget=${LLM_BACKUP_FORGET_PRE_UPDATE:?}
+fi
 
 # A fixed path: restic follows a path from one snapshot to the next.
-staging="${XDG_CACHE_HOME:-$HOME/.cache}/llm-companion-backup"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+staging="${cache}/llm-companion-backup"
+mkdir -p "${cache}"
+
+# One backup at a time: the timer and the playbook share the staging path.
+# The lock is in a directory of this user only, not /tmp.
+exec 9>"${XDG_RUNTIME_DIR:-${cache}}/llm-companion-backup.lock"
+flock 9
+
 rm -rf "${staging}"
-mkdir -p "$(dirname "${staging}")"
 mkdir -m 0700 "${staging}"
 was_active=false
 systemctl --user is-active --quiet llm-companion && was_active=true
@@ -58,12 +82,12 @@ if ${was_active}; then
 fi
 
 restic cat config >/dev/null 2>&1 || restic init
-restic backup --tag llm-companion "${staging}"
-# shellcheck disable=SC2086  # LLM_BACKUP_FORGET holds several options
-restic forget --tag llm-companion --prune ${LLM_BACKUP_FORGET}
+restic backup --tag llm-companion,"${kind}" "${staging}"
+# shellcheck disable=SC2086  # the retention holds several options
+restic forget --tag llm-companion,"${kind}" --prune ${forget}
 restic check
 
 # The URL holds the monitor's token: pass it on stdin, not in curl's argv.
-if [[ -n "${LLM_BACKUP_PING_URL:-}" ]]; then
+if [[ "${kind}" == nightly && -n "${LLM_BACKUP_PING_URL:-}" ]]; then
     printf 'url = "%s"\n' "${LLM_BACKUP_PING_URL}" | curl -fsS --max-time 10 --retry 3 -o /dev/null -K -
 fi

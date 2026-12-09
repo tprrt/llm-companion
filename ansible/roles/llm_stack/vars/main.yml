@@ -9,6 +9,3 @@ llm_stack_backup_volumes:
   - llm-open-webui-data
   - llm-pgvector-data
   - llm-caddy-data
-
-# Backup archive prefixes: the volumes and the secrets directory.
-llm_stack_backup_prefixes: "{{ llm_stack_backup_volumes + ['llm-secrets'] }}"

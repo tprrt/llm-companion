@@ -42,11 +42,17 @@
         mode: "0600"
 
 # 0600: llm_backup_ping_url carries the monitor's token.
+- name: Write the backup settings
+  ansible.builtin.template:
+    src: backup.env.j2
+    dest: "{{ ansible_facts['user_dir'] }}/.config/ollama/backup.env"
+    mode: "0600"
+
 - name: Install the backup service
   ansible.builtin.template:
     src: llm-companion-backup.service.j2
     dest: "{{ ansible_facts['user_dir'] }}/.config/systemd/user/llm-companion-backup.service"
-    mode: "0600"
+    mode: "0644" # NOSONAR — no secret in the unit; settings are in backup.env
 
 # An empty schedule would make the timer invalid, and systemd then refuses
 # to stop it: keep the last timer file and only disable it.

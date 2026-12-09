@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 ---
 # "llm-companion changed": stop a running service, back up its data volumes
-# and secrets, start it again. A stopped service stays stopped.
+# and secrets into the restic repository, start it again. A stopped service
+# stays stopped.
 - name: Check whether llm-companion is running
   ansible.builtin.systemd:
     name: llm-companion
@@ -28,56 +29,14 @@
   failed_when: false
   listen: llm-companion changed
 
-- name: Create the backup directory
-  ansible.builtin.file:
-    path: "{{ llm_backup_dir }}"
-    state: directory
-    mode: "0700"
-  when: llm_stack_volume_checks.results | selectattr('rc', 'equalto', 0) | list | length > 0
-  listen: llm-companion changed
-
-- name: Back up the data volumes
+# A failed backup fails the play and leaves the service stopped, before the
+# new release touches the data: fix the repository, then run
+# llm-companion-backup.sh pre-update and start the service.
+- name: Back up into the restic repository
   ansible.builtin.command:
-    cmd: >-
-      podman volume export {{ item.item }}
-      --output {{ llm_backup_dir }}/{{ item.item }}-{{ ansible_facts['date_time']['iso8601_basic_short'] }}.tar
-  loop: "{{ llm_stack_volume_checks.results | selectattr('rc', 'equalto', 0) | list }}"
-  loop_control:
-    label: "{{ item.item }}"
-  changed_when: true
-  listen: llm-companion changed
-
-# Restoring the pgvector volume on a new host needs the password it was
-# created with, so the secrets are archived with the volumes.
-- name: Back up the secrets
-  ansible.builtin.command: # noqa: command-instead-of-module — unarchive extracts; no archive module in ansible-core
-    cmd: >-
-      tar -C {{ ansible_facts['user_dir'] }}/.config -cf
-      {{ llm_backup_dir }}/llm-secrets-{{ ansible_facts['date_time']['iso8601_basic_short'] }}.tar ollama
+    cmd: "{{ ansible_facts['user_dir'] }}/.local/bin/llm-companion-backup.sh pre-update"
   when: llm_stack_volume_checks.results | selectattr('rc', 'equalto', 0) | list | length > 0
   changed_when: true
-  listen: llm-companion changed
-
-- name: List the backups
-  ansible.builtin.find:
-    paths: "{{ llm_backup_dir }}"
-    patterns: "{{ item }}-*.tar"
-  loop: "{{ llm_stack_backup_prefixes }}"
-  register: llm_stack_backups
-  listen: llm-companion changed
-
-- name: Keep only the newest llm_backup_keep backups of each kind
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: >-
-    {%- set old = [] -%}
-    {%- for result in llm_stack_backups.results -%}
-    {%- set _ = old.extend((result.files | default([]) | sort(attribute='mtime', reverse=true))[llm_backup_keep | int :]) -%}
-    {%- endfor -%}
-    {{ old }}
-  loop_control:
-    label: "{{ item.path }}"
   listen: llm-companion changed
 
 - name: Start llm-companion after the update
