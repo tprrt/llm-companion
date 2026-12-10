@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+---
+- name: Restart the WireGuard tunnel
+  ansible.builtin.systemd:
+    name: wg-quick@wg-llm
+    state: restarted
+  become: true

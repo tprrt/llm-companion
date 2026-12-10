@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 # =============================================================================
-# render-stack.sh — Render kube/stack.yml.j2 for one Ollama build target
+# render-stack.sh — Render kube/stack.yml.j2 or kube/ollama.yml.j2
 #
 # Usage:
 #   ./render-stack.sh <cpu|rocm|cuda> [OUTPUT]
@@ -21,6 +21,10 @@
 # KV cache: OLLAMA_KV_CACHE_TYPE=q8_0|q4_0, matching ollama_kv_cache_type.
 # Anubis: LLM_ANUBIS=false leaves it out, matching llm_anubis.
 # Public site: LLM_PUBLIC_HOSTNAME, matching llm_public_hostname.
+# Ollama hosts: LLM_OLLAMA_URLS, a comma-separated list of their URLs in the
+# tunnel (e.g. http://10.77.0.2:11435), as with hosts in the llm_ollama
+# group; Ollama on the same host otherwise. LLM_OLLAMA_POD=true renders
+# kube/ollama.yml.j2 instead, Ollama's pod.
 #
 # Requires: ansible-core (the `ansible` command).
 # =============================================================================
@@ -53,15 +57,21 @@ EXTRA_VARS=$(python3 -c 'import json, sys; print(json.dumps({
     "llm_anubis": sys.argv[7] != "false",
     "llm_public_hostname": sys.argv[8],
     "llm_terminal_port": 8000,
+    "llm_ollama_port": 11435,
+    "llm_ollama_urls": [u.strip() for u in sys.argv[9].split(",") if u.strip()]
+        or ["http://host.containers.internal:11435"],
     "llm_webui_admin_email": "admin@localhost"}))' \
     "${TARGET}" "${REPO_DIR}" "${HSA_OVERRIDE_GFX_VERSION:-}" "${LLM_TLS_HOSTNAMES:-}" "${LLM_CHAT_THINKING:-}" \
-    "${OLLAMA_KV_CACHE_TYPE:-}" "${LLM_ANUBIS:-true}" "${LLM_PUBLIC_HOSTNAME:-}")
+    "${OLLAMA_KV_CACHE_TYPE:-}" "${LLM_ANUBIS:-true}" "${LLM_PUBLIC_HOSTNAME:-}" "${LLM_OLLAMA_URLS:-}")
+
+TEMPLATE="${REPO_DIR}/kube/stack.yml.j2"
+[[ "${LLM_OLLAMA_POD:-false}" == "true" ]] && TEMPLATE="${REPO_DIR}/kube/ollama.yml.j2"
 
 ANSIBLE_LOCALHOST_WARNING=false ANSIBLE_INVENTORY_UNPARSED_WARNING=false \
     ansible localhost -c local -m ansible.builtin.template \
-        -a "src=${REPO_DIR}/kube/stack.yml.j2 dest=${OUT} mode=0600" \
+        -a "src=${TEMPLATE} dest=${OUT} mode=0600" \
         -e "${EXTRA_VARS}" >/dev/null \
-    || die "Rendering failed; re-run with: ansible localhost -c local -m ansible.builtin.template -a 'src=${REPO_DIR}/kube/stack.yml.j2 dest=${OUT}' -e '${EXTRA_VARS}'"
+    || die "Rendering failed; re-run with: ansible localhost -c local -m ansible.builtin.template -a 'src=${TEMPLATE} dest=${OUT}' -e '${EXTRA_VARS}'"
 
 if [[ $# -eq 2 ]]; then
     install -m 0644 "${OUT}" "$2"

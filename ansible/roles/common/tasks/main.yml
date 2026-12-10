@@ -13,6 +13,17 @@
     state: directory
     mode: "0700"
 
+# Sent by Open WebUI and Caddy with every request to Ollama, which accepts
+# the key of each host that runs the stack (llm_ollama role).
+- name: Generate the key for Ollama
+  ansible.builtin.shell:
+    cmd: >-
+      umask 077 && printf 'OLLAMA_BACKEND_KEY=sk-ollama-backend-%s\n' "$(openssl rand -hex 24)"
+      > {{ ansible_facts['user_dir'] }}/.config/ollama/ollama-backend-key.env
+    creates: "{{ ansible_facts['user_dir'] }}/.config/ollama/ollama-backend-key.env"
+  when: not llm_ollama_host | bool
+  no_log: true # secret material — never let this reach -v output or logs
+
 - name: Check if loginctl linger is enabled
   ansible.builtin.command:
     cmd: loginctl show-user {{ ansible_facts['user_id'] }} --property=Linger

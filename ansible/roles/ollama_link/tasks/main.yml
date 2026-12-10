@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+---
+# The WireGuard tunnel between the hosts that run the stack and the Ollama
+# hosts.
+- name: Check the tunnel addresses are unique
+  ansible.builtin.assert:
+    that: >-
+      (llm_ollama_fronts + llm_ollama_hosts) | map('extract', hostvars, 'llm_wg_address')
+      | select('equalto', llm_wg_address) | list | length == 1
+    fail_msg: "llm_wg_address {{ llm_wg_address }} of {{ inventory_hostname }} is used by another host"
+    quiet: true
+
+- name: Install WireGuard tools
+  ansible.builtin.package:
+    name: wireguard-tools
+    state: present
+  become: true
+
+- name: Create /etc/wireguard
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+- name: Generate the WireGuard key
+  ansible.builtin.shell:
+    cmd: umask 077 && wg genkey > {{ ollama_link_key }}
+    creates: "{{ ollama_link_key }}"
+  become: true
+
+- name: Write the WireGuard public key
+  ansible.builtin.shell:
+    cmd: wg pubkey < {{ ollama_link_key }} > {{ ollama_link_pub }}
+    creates: "{{ ollama_link_pub }}"
+  become: true
+
+# From each peer, also when --limit leaves it out of the play.
+- name: Read the peers' public keys
+  ansible.builtin.command:
+    cmd: cat {{ ollama_link_pub }}
+  delegate_to: "{{ item }}"
+  become: true
+  loop: "{{ ollama_link_peers }}"
+  register: ollama_link_peer_keys
+  changed_when: false
+
+- name: Write the WireGuard configuration
+  ansible.builtin.template:
+    src: wg-llm.conf.j2
+    dest: /etc/wireguard/wg-llm.conf
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  notify: Restart the WireGuard tunnel
+
+- name: Enable the WireGuard tunnel
+  ansible.builtin.systemd:
+    name: wg-quick@wg-llm
+    enabled: true
+    state: started
+  become: true

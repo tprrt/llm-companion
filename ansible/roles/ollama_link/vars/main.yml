@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+---
+# The other end of each tunnel: the Ollama hosts for a host that uses them,
+# the hosts that use it for an Ollama host.
+ollama_link_peers: "{{ llm_ollama_fronts if llm_ollama_host | bool else llm_ollama_hosts }}"
+ollama_link_key: /etc/wireguard/llm-companion.key
+ollama_link_pub: /etc/wireguard/llm-companion.pub

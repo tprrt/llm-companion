@@ -244,27 +244,33 @@ step_open_webui() {
     fi
 
     local exec_out exec_last
+    # Each Ollama URL, with its key when it has one (Ollama hosts).
     exec_out=$(podman exec llm-companion-open-webui python3 -c '
-import os, urllib.request
-base = os.environ.get("OLLAMA_BASE_URL", "")
-if not base:
-    print("ERROR: OLLAMA_BASE_URL not set in container")
-else:
-    url = base.rstrip("/") + "/api/tags"
+import json, os, urllib.request
+urls = os.environ.get("OLLAMA_BASE_URLS") or os.environ.get("OLLAMA_BASE_URL", "")
+configs = json.loads(os.environ.get("OLLAMA_API_CONFIGS") or "{}")
+status = []
+for i, base in enumerate(u for u in urls.split(";") if u):
+    req = urllib.request.Request(base.rstrip("/") + "/api/tags")
+    key = configs.get(str(i), {}).get("key")
+    if key:
+        req.add_header("Authorization", "Bearer " + key)
     try:
-        with urllib.request.urlopen(url, timeout=10) as r:
-            print(r.status)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            status.append(str(r.status))
     except Exception as e:
-        print("ERROR: " + str(e))
+        print("ERROR: " + base + ": " + str(e))
+        status.append("error")
+print(" ".join(status) if status else "ERROR: no Ollama URL in the container")
 ' 2>&1)
     # Take the last line: stray stderr noise (e.g. a podman/cgroup warning)
     # can precede the real result without meaning the check failed.
     exec_last="${exec_out##*$'\n'}"
 
-    if [[ "${exec_last}" == "200" ]]; then
-        ok "Open WebUI — reaches Ollama internally (OLLAMA_BASE_URL)"
+    if [[ "${exec_last}" =~ ^200( 200)*$ ]]; then
+        ok "Open WebUI — reaches Ollama internally (${exec_last//200/HTTP 200})"
     else
-        fail "Open WebUI — reaches Ollama internally (OLLAMA_BASE_URL)" "${exec_out}"
+        fail "Open WebUI — reaches Ollama internally" "${exec_out}"
     fi
 }
 
@@ -290,8 +296,9 @@ except Exception as e:
         fail "Open Terminal — reached from Open WebUI" "${out}"
     fi
 
-    # Its own network namespace: Ollama is neither on its localhost nor
-    # published on the host.
+    # Its own network namespace: Ollama's own port, 11434, which has no
+    # authentication, is neither on its localhost nor published on the host;
+    # only the key check in front of it, 11435, is (checked below).
     out=$(podman exec llm-terminal-open-terminal python3 -c '
 import socket
 for host in ("127.0.0.1", "host.containers.internal"):
@@ -303,10 +310,33 @@ for host in ("127.0.0.1", "host.containers.internal"):
 print("closed")
 ' 2>&1)
     if [[ "${out##*$'\n'}" == "closed" && "${out}" != *open* ]]; then
-        ok "Open Terminal — cannot reach Ollama"
+        ok "Open Terminal — cannot reach Ollama without its key (port 11434)"
     else
-        fail "Open Terminal — cannot reach Ollama" "${out}"
+        fail "Open Terminal — cannot reach Ollama without its key (port 11434)" "${out}"
     fi
+
+    # Ollama's pod is reachable from the host, so from Open Terminal too:
+    # without the key, it must refuse it. The URLs as containers reach them.
+    local url code urls=()
+    read -ra urls <<< "$(podman exec llm-companion-open-webui printenv OLLAMA_BASE_URLS 2>/dev/null | tr ';' ' ')"
+    [[ ${#urls[@]} -gt 0 ]] || fail "Open Terminal — refused by Ollama" "No OLLAMA_BASE_URLS in Open WebUI's container"
+    for url in "${urls[@]}"; do
+        code=$(podman exec llm-terminal-open-terminal python3 -c '
+import sys, urllib.error, urllib.request
+try:
+    urllib.request.urlopen(sys.argv[1] + "/api/tags", timeout=10)
+    print(200)
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception as e:
+    print("ERROR: " + str(e))
+' "${url}" 2>&1)
+        if [[ "${code##*$'\n'}" == "401" ]]; then
+            ok "Open Terminal — refused by Ollama at ${url} (HTTP 401)"
+        else
+            fail "Open Terminal — refused by Ollama at ${url}" "Expected HTTP 401, got: ${code}"
+        fi
+    done
 }
 
 # expect_401 NAME URL [TOKEN]: GET URL, with TOKEN as Bearer token when

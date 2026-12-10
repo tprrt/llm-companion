@@ -4,8 +4,28 @@
 <!-- {{ ansible_managed }} -->
 <zone target="DROP">
   <short>llm-companion</short>
-  <description>Drops every inbound connection except the web port and, from llm_ssh_allowed_networks, SSH.</description>
+  <description>Drops every inbound connection except the web port (on an Ollama host: WireGuard, and Ollama inside the tunnel) and, from llm_ssh_allowed_networks, SSH.</description>
   <service name="dhcpv6-client"/>
+{% if llm_ollama_host | bool %}
+{% if llm_wg_allowed_networks | length == 0 %}
+  <port port="{{ llm_wg_port }}" protocol="udp"/>
+{% endif %}
+{% for net in llm_wg_allowed_networks %}
+  <rule family="{{ 'ipv6' if ':' in net else 'ipv4' }}">
+    <source address="{{ net }}"/>
+    <port port="{{ llm_wg_port }}" protocol="udp"/>
+    <accept/>
+  </rule>
+{% endfor %}
+{# limits.nft drops this port on every interface but wg-llm. #}
+{% for addr in firewall_ollama_clients %}
+  <rule family="ipv4">
+    <source address="{{ addr }}"/>
+    <port port="{{ llm_ollama_port }}" protocol="tcp"/>
+    <accept/>
+  </rule>
+{% endfor %}
+{% else %}
 {% if llm_allowed_networks | length == 0 %}
   <port port="{{ llm_web_port }}" protocol="tcp"/>
 {% endif %}
@@ -16,6 +36,7 @@
     <accept/>
   </rule>
 {% endfor %}
+{% endif %}
 {% for net in llm_ssh_allowed_networks %}
   <rule family="{{ 'ipv6' if ':' in net else 'ipv4' }}">
     <source address="{{ net }}"/>

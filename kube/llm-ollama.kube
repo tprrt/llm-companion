@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+
+# Quadlet unit for Ollama and its key check (kube/ollama.yml.j2), on the
+# stack's host or an Ollama host. Installed by the llm_ollama Ansible role.
+
+[Unit]
+Description=llm-companion Ollama (Ollama and its key check)
+Documentation=https://github.com/tprrt/llm-companion
+After=network-online.target
+Wants=network-online.target
+
+[Kube]
+Yaml=%h/.config/containers/systemd/ollama.yml
+Network=pasta
+
+[Service]
+Restart=on-failure
+RestartSec=10s
+RestartSteps=5
+RestartMaxDelaySec=5min
+TimeoutStartSec=300
+# The Secret must exist before the pod resolves its secretKeyRef.
+ExecStartPre=/usr/bin/podman play kube %h/.config/containers/systemd/llm-ollama-secrets.yml --replace
+
+[Install]
+WantedBy=default.target

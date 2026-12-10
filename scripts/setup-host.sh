@@ -141,13 +141,18 @@ info "Ansible playbook complete"
 if $NO_START; then
     info "Skipping service start (--no-start) — the caller will start it after any pending reboot."
 else
-    step "Starting llm-companion service..."
+    # A host of the llm_ollama inventory group has only llm-ollama. Expanded
+    # where it runs, on the target host.
+    # shellcheck disable=SC2016
+    START_CMD='if systemctl --user cat llm-companion.service >/dev/null 2>&1; then u=llm-companion; else u=llm-ollama; fi; systemctl --user start "$u" && echo "$u"'
+    step "Starting the service..."
     if [[ "${MODE}" == "local" ]]; then
-        systemctl --user start llm-companion
+        unit=$(bash -c "${START_CMD}")
     else
-        ssh "${SSH_ARGS[@]}" "${SSH_HOST}" systemctl --user start llm-companion
+        # shellcheck disable=SC2029
+        unit=$(ssh "${SSH_ARGS[@]}" "${SSH_HOST}" "${START_CMD}")
     fi
-    info "llm-companion service started"
+    info "${unit} service started"
 fi
 
 echo ""

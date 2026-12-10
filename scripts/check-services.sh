@@ -11,8 +11,12 @@
 # Container health (via podman inspect):
 #   Reads Podman's native health state, which is driven by the livenessProbe
 #   fields in kube/stack.yml.j2. No curl or exec into the container needed.
-#   Ollama, Open WebUI, Open Terminal, SearXNG, Tika, PostgreSQL, Caddy,
-#   and Anubis unless llm_anubis is false → healthy / unhealthy
+#   Open WebUI, Open Terminal, SearXNG, Tika, PostgreSQL, Caddy, Anubis
+#   unless llm_anubis is false, and Ollama and its key check when they run
+#   on this host → healthy / unhealthy
+#
+# Ollama, at each URL in ~/.config/ollama/ollama-urls (this host, or the
+# Ollama hosts through WireGuard): GET /api/tags with its key → HTTP 200.
 #
 # Via Caddy (HTTPS on :8080, which the host reaches directly):
 #   Open WebUI    localhost:8080   GET /health         → HTTP 200
@@ -30,6 +34,8 @@ GREEN='\033[0;32m'; RED='\033[0;31m'; CYAN='\033[0;36m'; NC='\033[0m'
 if [[ -n "${NO_COLOR:-}" ]]; then GREEN=''; RED=''; CYAN=''; NC=''; fi
 
 OLLAMA_API_KEY=$(grep -s OLLAMA_API_KEY "$HOME/.config/ollama/api-key.env" | cut -d= -f2- || true)
+OLLAMA_BACKEND_KEY=$(grep -s OLLAMA_BACKEND_KEY "$HOME/.config/ollama/ollama-backend-key.env" | cut -d= -f2- || true)
+OLLAMA_URLS=$(cat "$HOME/.config/ollama/ollama-urls" 2>/dev/null || true)
 SEARXNG_API_KEY=$(grep -s SEARXNG_API_KEY "$HOME/.config/ollama/searxng-api-key.env" | cut -d= -f2- || true)
 
 # Caddy's own port, reachable from the host itself. -k because the localhost
@@ -82,7 +88,6 @@ http_check() {
 rc=0
 
 printf '%b── Container health (podman inspect) ───────────────%b\n' "${CYAN}" "${NC}"
-pod_health_check "llm-companion-ollama"        "Ollama"         || rc=1
 pod_health_check "llm-companion-open-webui"    "Open WebUI"     || rc=1
 pod_health_check "llm-terminal-open-terminal"  "Open Terminal"  || rc=1
 pod_health_check "llm-companion-searxng"       "SearXNG"        || rc=1
@@ -92,10 +97,24 @@ pod_health_check "llm-companion-caddy"         "Caddy"          || rc=1
 if podman container exists llm-companion-anubis; then
     pod_health_check "llm-companion-anubis"    "Anubis"         || rc=1
 fi
+# Absent on a host that uses Ollama hosts.
+if podman container exists llm-ollama-ollama; then
+    pod_health_check "llm-ollama-ollama"       "Ollama"         || rc=1
+    pod_health_check "llm-ollama-caddy"        "Ollama's Caddy" || rc=1
+fi
 
 printf '%b── Via Caddy (:8080) ───────────────────────────────%b\n' "${CYAN}" "${NC}"
 http_check "Open WebUI (:8080/health)"    "${BASE_URL}/health"                              || rc=1
 http_check "Ollama     (:8080/ollama/)"   "${BASE_URL}/ollama/api/tags"    "${OLLAMA_API_KEY}" || rc=1
 http_check "SearXNG    (:8080/searxng/)"  "${BASE_URL}/searxng/"           "${SEARXNG_API_KEY}" || rc=1
+
+printf '%b── Ollama (its key) ────────────────────────────────%b\n' "${CYAN}" "${NC}"
+if [[ -z "${OLLAMA_URLS}" ]]; then
+    printf '%b[FAIL]%b  %s\n' "${RED}" "${NC}" "No URL in ~/.config/ollama/ollama-urls: re-run the playbook"
+    rc=1
+fi
+for url in ${OLLAMA_URLS}; do
+    http_check "Ollama     (${url})" "${url}/api/tags" "${OLLAMA_BACKEND_KEY}" || rc=1
+done
 
 exit "$rc"

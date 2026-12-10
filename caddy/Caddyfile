@@ -25,13 +25,15 @@
 		# Strip the /ollama prefix before forwarding to Ollama.
 		uri strip_prefix /ollama
 
-		# Forward authenticated requests to Ollama (localhost — shared pod network).
-		reverse_proxy localhost:11434 {
+		# Forward authenticated requests to Ollama, in the llm-ollama pod on
+		# this host or on the Ollama hosts (OLLAMA_UPSTREAMS).
+		reverse_proxy {$OLLAMA_UPSTREAMS} {
 			# Pass the client's real IP for logging.
 			header_up X-Real-IP {client_ip}
-			# Strip the Authorization header before forwarding — Ollama
-			# doesn't need it and we don't want it in logs.
-			header_up -Authorization
+			# Replace the client's key with the one Ollama's pod accepts.
+			header_up Authorization "Bearer {$OLLAMA_BACKEND_KEY}"
+			# With several Ollama hosts, try another when one does not answer.
+			lb_try_duration 5s
 		}
 	}
 

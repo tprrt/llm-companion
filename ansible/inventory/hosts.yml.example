@@ -10,3 +10,13 @@ all:
           ansible_host: 192.168.1.100
           ansible_user: fedora          # or 'debian', 'ubuntu', your user
           ansible_ssh_private_key_file: ~/.ssh/id_ed25519
+          # llm_wg_address: 10.77.0.1   # with Ollama hosts, see below
+    # Hosts that run Ollama alone, for the hosts above (README, "Ollama on
+    # other hosts"). Each needs its own address in the WireGuard tunnel.
+    # llm_ollama:
+    #   hosts:
+    #     my-gpu-server:
+    #       ansible_host: 192.168.1.101
+    #       ansible_user: fedora
+    #       ollama_build_target: cuda
+    #       llm_wg_address: 10.77.0.2

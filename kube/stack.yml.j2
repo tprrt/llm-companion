@@ -5,37 +5,28 @@
 # =============================================================================
 # stack.yml — Kubernetes Pod manifest for the llm-companion stack
 #
-# Rendered from kube/stack.yml.j2 for ollama_build_target={{ ollama_build_target }}.
 # Edit the template, not this file: the next playbook run overwrites it.
 #
 # Contains (in order):
-#   1. PersistentVolumeClaims (ollama-models, open-webui-data,
-#      open-terminal-data, caddy-data, pgvector-data)
+#   1. PersistentVolumeClaims (open-webui-data, open-terminal-data,
+#      caddy-data, pgvector-data)
 #   2. ConfigMap with the Caddyfile (from caddy/Caddyfile) and SearXNG settings
-#   3. Pod llm-companion with seven containers: ollama, open-webui, searxng,
-#      tika, pgvector, anubis (unless llm_anubis is false), caddy
+#   3. Pod llm-companion with six containers: open-webui, searxng, tika,
+#      pgvector, anubis (unless llm_anubis is false), caddy
 #   4. Pod llm-terminal with open-terminal
+#
+# Ollama runs in the llm-ollama pod (kube/ollama.yml.j2), on this host or on
+# the hosts of the llm_ollama group.
 #
 # Networking:
 #   The llm-companion containers share one network namespace. They
 #   communicate via localhost (127.0.0.1), not via DNS names.
-#     - Ollama listens on localhost:11434
 #     - Open WebUI listens on localhost:3000  (not 8080 — Caddy owns :8080)
 #     - Caddy listens on localhost:8080, published on the host, reached
 #       through port 443 (firewall role).
 #   Open Terminal has its own namespace; its port is published on the host
-#   for Open WebUI only (see the llm-terminal pod).
-#
-# Ollama variants (ollama_build_target):
-#   cpu   localhost/ollama-cpu image, 16k default context, no capabilities.
-#   rocm  localhost/ollama-rocm image, 32k default context, /dev/kfd and
-#         /dev/dri through CDI (amd.com/gpu=all, spec written by the podman
-#         role), with the user's render and video groups. Host prerequisites:
-#           sudo usermod -aG render,video $USER   # log out and back in
-#           sudo dnf install rocm-hip rocm-opencl rocm-smi
-#   cuda  localhost/ollama-cuda image, 32k default context, GPUs requested
-#         through CDI (nvidia.com/gpu=all); the podman Ansible role installs
-#         the NVIDIA Container Toolkit and generates the CDI spec.
+#   for Open WebUI only (see the llm-terminal pod). Open WebUI and Caddy
+#   reach Ollama at {{ llm_ollama_urls | join(', ') }}, with its key.
 #
 # PVC behaviour:
 #   podman play kube  → creates named Podman volumes (stored in ~/.local/share/
@@ -49,20 +40,6 @@
 #   podman play kube ~/.config/containers/systemd/stack.yml --replace
 #   # Or let the llm-companion.kube Quadlet manage it via systemd.
 # =============================================================================
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: llm-ollama-models
-  labels:
-    app: llm-companion
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 100Gi
-
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -168,11 +145,6 @@ metadata:
     # Podman rootless extension: map the container user to the host user.
     # This is equivalent to --userns=keep-id in podman run.
     io.podman.annotations.userns: "keep-id"
-{% if ollama_build_target == 'rocm' %}
-    # Keep the host user's groups (crun): render and video own the GPU
-    # device nodes. Equivalent to --group-add keep-groups.
-    run.oci.keep_original_groups: "1"
-{% endif %}
 spec:
   automountServiceAccountToken: false
   restartPolicy: Always
@@ -183,13 +155,14 @@ spec:
   replaces a value; "merge" updates single keys (null removes one).
 #}
 {% set owui_managed = {
-  'ollama.base_urls': {'set': ['http://localhost:11434']},
+  'ollama.base_urls': {'set': llm_ollama_urls},
   'ui.default_user_role': {'set': 'pending'},
   'task.model.default': {'set': 'qwen3.5-0.8b-4k:latest'},
   'task.model.params': {'merge': {'think': false}},
   'models.default_params': {'merge': {'think': (none if llm_chat_thinking | bool else false)}},
   'rag.embedding_engine': {'set': 'ollama'},
   'rag.embedding_model': {'set': 'embeddinggemma:300m'},
+  'rag.ollama.base_url': {'set': llm_ollama_urls[0]},
   'web.search.enable': {'set': true},
   'web.search.engine': {'set': 'searxng'},
   'web.search.searxng_query_url': {'set': 'http://localhost:8888/search?q=<query>&format=json'},
@@ -227,6 +200,9 @@ spec:
           # Stack-managed settings: only once Open WebUI has created its config
           # table; before that, it seeds the table from its environment.
           managed = json.loads(os.environ['LLM_MANAGED_SETTINGS'])
+          # Ollama's key, kept in the Secret.
+          managed['ollama.api_configs'] = {'set': json.loads(os.environ['LLM_OLLAMA_API_CONFIGS'])}
+          managed['rag.ollama.api_key'] = {'set': os.environ['LLM_OLLAMA_BACKEND_KEY']}
           if os.path.exists(db):
               c = sqlite3.connect(db)
               if c.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'config'").fetchone():
@@ -272,6 +248,16 @@ spec:
       env:
         - name: LLM_MANAGED_SETTINGS
           value: {{ owui_managed | to_json | to_json }}
+        - name: LLM_OLLAMA_API_CONFIGS
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: ollama-api-configs
+        - name: LLM_OLLAMA_BACKEND_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: ollama-backend-key
         - name: LLM_TERMINAL_URL
           value: "http://host.containers.internal:{{ llm_terminal_port }}"
       resources:
@@ -288,8 +274,6 @@ spec:
           mountPath: /app/backend/data
 
   containers:
-{% include 'ollama-container.yml.j2' %}
-
 
     # ── Open WebUI ───────────────────────────────────────────────────────────
     - name: open-webui # NOSONAR — Podman pod, not Kubernetes; S6864/S6870/S6873/S6892/S6897 are inapplicable
@@ -298,9 +282,14 @@ spec:
         # Open WebUI binds on port 3000 (not 8080) to avoid conflicting with Caddy.
         - name: PORT
           value: "3000"
-        # Pod mode: Ollama is reachable on localhost within the shared network namespace.
-        - name: OLLAMA_BASE_URL
-          value: "{{ owui_managed['ollama.base_urls'].set[0] }}"
+        # Ollama, in the llm-ollama pod, and its key.
+        - name: OLLAMA_BASE_URLS
+          value: "{{ owui_managed['ollama.base_urls'].set | join(';') }}"
+        - name: OLLAMA_API_CONFIGS
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: ollama-api-configs
         - name: ANONYMIZED_TELEMETRY
           value: "false"
         # The admin account is created on first start from these, before any
@@ -348,6 +337,14 @@ spec:
         # default model name, which Ollama does not have.
         - name: RAG_EMBEDDING_MODEL
           value: "{{ owui_managed['rag.embedding_model'].set }}"
+        # Embeddings use one Ollama URL, not OLLAMA_BASE_URLS: the first.
+        - name: RAG_OLLAMA_BASE_URL
+          value: "{{ owui_managed['rag.ollama.base_url'].set }}"
+        - name: RAG_OLLAMA_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: ollama-backend-key
         # Web search via SearXNG sidecar (localhost:8888 — shared pod network).
         # Open WebUI v0.13 reads ENABLE_WEB_SEARCH / WEB_SEARCH_ENGINE; the
         # older ENABLE_RAG_WEB_SEARCH / RAG_WEB_SEARCH_ENGINE are ignored.
@@ -669,6 +666,14 @@ spec:
             secretKeyRef:
               name: llm-companion-secrets
               key: searxng-keys
+        # Ollama, in the llm-ollama pod, and the key it accepts.
+        - name: OLLAMA_UPSTREAMS
+          value: "{{ llm_ollama_urls | join(' ') }}"
+        - name: OLLAMA_BACKEND_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: ollama-backend-key
 {% if llm_anubis | bool %}
         # Open WebUI requests go through Anubis.
         - name: LLM_WEBUI_UPSTREAM
@@ -735,9 +740,6 @@ spec:
           mountPath: /config
 
   volumes:
-    - name: ollama-models
-      persistentVolumeClaim:
-        claimName: llm-ollama-models
     - name: open-webui-data
       persistentVolumeClaim:
         claimName: llm-open-webui-data

@@ -15,8 +15,12 @@
 # connection without checking its zone. Other connections to the web port
 # are dropped, except from the host itself.
 #
-# Open Terminal's port (llm_terminal_port) is published for Open WebUI, whose
-# connections come from the host: it is dropped from anywhere else.
+# Open Terminal's port (llm_terminal_port) and the port of Ollama's key check
+# (llm_ollama_port) are published for Open WebUI and Caddy, whose
+# connections come from the host: they are dropped from anywhere else. On an
+# Ollama host, which the stack reaches through WireGuard, Ollama's port is
+# dropped outside the tunnel: the firewalld or ufw rules accept it by source
+# address alone.
 
 table inet llm_companion
 delete table inet llm_companion
@@ -29,6 +33,7 @@ table inet llm_companion {
 	set ssh_rate4 { type ipv4_addr; size 65536; flags dynamic,timeout; timeout 1m; }
 	set ssh_rate6 { type ipv6_addr; size 65536; flags dynamic,timeout; timeout 1m; }
 
+{% if not llm_ollama_host | bool %}
 	chain prerouting {
 		type nat hook prerouting priority dstnat; policy accept;
 {% if llm_allowed_networks | length == 0 %}
@@ -51,15 +56,21 @@ table inet llm_companion {
 		fib daddr type local tcp dport 443 redirect to :{{ llm_web_port }}
 	}
 
+{% endif %}
 	chain input {
 		type filter hook input priority filter - 5; policy accept;
 		iifname "lo" accept
+{% if llm_ollama_host | bool %}
+		tcp dport {{ llm_ollama_port }} iifname != "wg-llm" drop
+{% else %}
 		tcp dport {{ llm_terminal_port }} drop
+		tcp dport {{ llm_ollama_port }} drop
 		tcp dport {{ llm_web_port }} ct status & dnat == 0 drop
 		tcp dport {{ llm_web_port }} ct state new add @web_conn4 { ip saddr ct count over {{ llm_web_conn_limit }} } drop
 		tcp dport {{ llm_web_port }} ct state new add @web_conn6 { ip6 saddr & ffff:ffff:ffff:ff00:: ct count over {{ llm_web_conn_limit }} } drop
 		tcp dport {{ llm_web_port }} ct state new add @web_rate4 { ip saddr limit rate over {{ llm_web_rate_limit }}/minute burst {{ llm_web_rate_limit }} packets } drop
 		tcp dport {{ llm_web_port }} ct state new add @web_rate6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over {{ llm_web_rate_limit }}/minute burst {{ llm_web_rate_limit }} packets } drop
+{% endif %}
 		tcp dport 22 ct state new add @ssh_rate4 { ip saddr limit rate over 10/minute burst 5 packets } drop
 		tcp dport 22 ct state new add @ssh_rate6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over 10/minute burst 5 packets } drop
 	}

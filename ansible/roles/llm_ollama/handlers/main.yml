@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+---
+# "llm-ollama changed": restart a running service; there is nothing to back
+# up. The podman role notifies it too, when it rebuilds the Ollama image or
+# changes the GPU devices.
+- name: Check whether llm-ollama is running
+  ansible.builtin.systemd:
+    name: llm-ollama
+    scope: user
+  register: llm_ollama_service_state
+  failed_when: false
+  when: not llm_ollama_remote | bool
+  listen: llm-ollama changed
+
+- name: Restart llm-ollama
+  ansible.builtin.systemd:
+    name: llm-ollama
+    scope: user
+    state: restarted
+  when: >-
+    not llm_ollama_remote | bool
+    and llm_ollama_service_state.status.ActiveState | default('') == 'active'
+  listen: llm-ollama changed

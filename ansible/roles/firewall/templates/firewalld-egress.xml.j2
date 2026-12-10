@@ -4,7 +4,7 @@
 <!-- {{ ansible_managed }} -->
 <policy target="REJECT" priority="-1">
   <short>llm-companion-egress</short>
-  <description>Rejects outbound connections except DNS, HTTP, HTTPS, NTP, DHCP, ICMP and llm_egress_ports.</description>
+  <description>Rejects outbound connections except DNS, HTTP, HTTPS, NTP, DHCP, ICMP, llm_egress_ports and the link to the Ollama hosts.</description>
   <ingress-zone name="HOST"/>
   <egress-zone name="ANY"/>
 {% for service in firewall_egress_services %}
@@ -12,7 +12,7 @@
 {% endfor %}
   <protocol value="icmp"/>
   <protocol value="ipv6-icmp"/>
-{% for port in llm_egress_ports %}
+{% for port in firewall_egress_ports %}
   <port port="{{ port.split('/')[0] }}" protocol="{{ port.split('/')[1] }}"/>
 {% endfor %}
 </policy>

@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+---
+# Ollama, and Caddy in front of it, which accepts the key of each host that
+# runs the stack: this host, or those that use this Ollama host.
+- name: Install pull-models.sh to ~/.local/bin/
+  block:
+    - name: Create ~/.local/bin directory
+      ansible.builtin.file:
+        path: "{{ ansible_facts['user_dir'] }}/.local/bin"
+        state: directory
+        mode: "0755" # NOSONAR — standard mode for a user bin directory; rootless single-user host
+
+    - name: Copy pull-models.sh
+      ansible.builtin.copy:
+        src: "{{ llm_repo_dir }}/scripts/pull-models.sh"
+        dest: "{{ ansible_facts['user_dir'] }}/.local/bin/pull-models.sh"
+        mode: "0755" # NOSONAR — executable script in ~/.local/bin; world-read+execute is intentional
+
+# From each of them, also when --limit leaves it out of the play.
+- name: Read the keys of the hosts that run the stack
+  ansible.builtin.slurp:
+    src: ~/.config/ollama/ollama-backend-key.env
+  delegate_to: "{{ item }}"
+  loop: "{{ llm_ollama_fronts if llm_ollama_host | bool else [inventory_hostname] }}"
+  register: llm_ollama_key_files
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Build the key list Caddy accepts
+  ansible.builtin.set_fact:
+    llm_ollama_keys: >-
+      {{ llm_ollama_key_files.results
+         | map(attribute='content') | map('b64decode')
+         | map('regex_search', '(?m)^OLLAMA_BACKEND_KEY=(\S+)$', '\1') | map('first')
+         | join('|') }}
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Render the Ollama pod manifest to ~/.config/containers/systemd/
+  ansible.builtin.template:
+    src: "{{ llm_repo_dir }}/kube/ollama.yml.j2"
+    dest: "{{ ansible_facts['user_dir'] }}/.config/containers/systemd/ollama.yml"
+    mode: "0644" # NOSONAR — non-sensitive pod manifest; world-readable is intentional
+  notify: llm-ollama changed
+
+# Pulled now rather than at service start, as in the llm_stack role.
+- name: List the pod's registry images
+  ansible.builtin.command:
+    cmd: awk '$1 == "image:" && $2 !~ "^localhost/" {print $2}' {{ ansible_facts['user_dir'] }}/.config/containers/systemd/ollama.yml
+  register: llm_ollama_images
+  changed_when: false
+
+- name: Check which images are present
+  ansible.builtin.command:
+    cmd: podman image exists {{ item }}
+  loop: "{{ llm_ollama_images.stdout_lines | unique }}"
+  register: llm_ollama_present_images
+  changed_when: false
+  failed_when: llm_ollama_present_images.rc not in [0, 1]
+
+- name: Pull the pod's registry images
+  ansible.builtin.command:
+    cmd: podman pull --quiet {{ item }}
+  loop: "{{ llm_ollama_images.stdout_lines | unique }}"
+  register: llm_ollama_pull
+  changed_when: true
+  when: >-
+    item not in (llm_ollama_present_images.results
+    | selectattr('rc', 'equalto', 0) | map(attribute='item') | list)
+  retries: 3
+  delay: 10
+  until: llm_ollama_pull is succeeded
+
+- name: Render the secrets YAML
+  ansible.builtin.template:
+    src: secrets.yml.j2
+    dest: "{{ ansible_facts['user_dir'] }}/.config/containers/systemd/llm-ollama-secrets.yml"
+    mode: "0600"
+  notify: llm-ollama changed
+  no_log: true # secret material — never let the rendered diff reach -v output or logs
+
+- name: Copy the llm-ollama.kube Quadlet unit
+  ansible.builtin.copy:
+    src: "{{ llm_repo_dir }}/kube/llm-ollama.kube"
+    dest: "{{ ansible_facts['user_dir'] }}/.config/containers/systemd/llm-ollama.kube"
+    mode: "0644" # NOSONAR — non-sensitive Quadlet unit file; world-readable is intentional
+  notify: llm-ollama changed
+
+- name: Reload systemd user daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+    scope: user
+
+# Where the stack runs, starting llm-companion starts llm-ollama (Wants=);
+# an Ollama host starts it here.
+- name: Enable llm-ollama
+  ansible.builtin.systemd:
+    name: llm-ollama
+    scope: user
+    enabled: true
+    state: "{{ 'started' if llm_ollama_host | bool else omit }}"

@@ -120,8 +120,51 @@ ollama_hsa_override_gfx_version: ""
 ollama_kv_cache_type: ""
 
 # Whether Open WebUI chats let models think before answering by default.
-# Off on CPU hosts, where thinking can take longer than the answer; on with a
-# GPU. Per-model settings and the per-chat toggle override it either way.
-llm_chat_thinking: "{{ ollama_build_target != 'cpu' }}"
+# Off when Ollama runs on a CPU, where thinking can take longer than the
+# answer; on with GPUs. Per-model settings and the per-chat toggle override
+# it either way.
+llm_chat_thinking: "{{ 'cpu' not in llm_ollama_targets }}"
 # Image tag after build
 ollama_image_tag: "ollama-{{ ollama_build_target }}:latest"
+
+# ── Ollama ───────────────────────────────────────────────────────────────────
+# Ollama runs in its own pod, llm-ollama, behind Caddy, which accepts only
+# requests that carry the key of a host that runs the stack
+# (~/.config/ollama/ollama-backend-key.env). The stack reaches it on
+# llm_ollama_port: on its own host, where the firewall drops that port from
+# other hosts, or on the hosts of the llm_ollama inventory group, through a
+# WireGuard tunnel (interface wg-llm).
+llm_ollama_port: 11435
+
+# ── Ollama on other hosts ────────────────────────────────────────────────────
+# Hosts in the llm_ollama group run Ollama alone, with their own
+# ollama_build_target; the other hosts run the stack without Ollama. Every
+# host of both kinds needs llm_wg_address, its own address in the tunnel,
+# e.g. 10.77.0.1.
+#
+# UDP port the Ollama hosts accept WireGuard on, and the networks they accept
+# it from (empty: every source; WireGuard answers only known keys).
+llm_wg_port: 51820
+llm_wg_allowed_networks: []
+# Where the other hosts reach an Ollama host's WireGuard port, as host:port;
+# set it per Ollama host when ansible_host is not that address, or is IPv6
+# ("[2001:db8::1]:51820").
+llm_wg_endpoint: "{{ ansible_host | default(inventory_hostname) }}:{{ llm_wg_port }}"
+
+# Derived from the inventory, not settings.
+llm_ollama_hosts: "{{ groups['llm_ollama'] | default([]) }}"
+# An Ollama host, which runs no stack.
+llm_ollama_host: "{{ inventory_hostname in llm_ollama_hosts }}"
+# A host that runs the stack and uses Ollama hosts.
+llm_ollama_remote: "{{ llm_ollama_hosts | length > 0 and inventory_hostname not in llm_ollama_hosts }}"
+llm_ollama_fronts: "{{ groups['all'] | difference(llm_ollama_hosts) }}"
+# Ollama's URLs as Open WebUI's container reaches them, and as the host does.
+llm_ollama_urls: >-
+  {{ (llm_ollama_hosts | map('extract', hostvars, 'llm_wg_address') | list
+      if llm_ollama_remote | bool else ['host.containers.internal'])
+     | map('regex_replace', '^', 'http://') | map('regex_replace', '$', ':' ~ llm_ollama_port) | list }}
+llm_ollama_host_urls: >-
+  {{ llm_ollama_urls if llm_ollama_remote | bool else ['http://localhost:' ~ llm_ollama_port] }}
+llm_ollama_targets: >-
+  {{ (llm_ollama_hosts if llm_ollama_remote | bool else [inventory_hostname])
+     | map('extract', hostvars, 'ollama_build_target') | list }}

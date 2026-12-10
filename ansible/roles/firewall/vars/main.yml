@@ -6,18 +6,41 @@
 firewall_egress_services: [dns, http, https, ntp, dhcp, dhcpv6]
 firewall_egress_ufw_ports: ["53", "80/tcp", "443/tcp", "123/udp", "67/udp", "547/udp"]
 
-# ufw rules for llm_allowed_networks, llm_ssh_allowed_networks and outbound
-# traffic, written exactly as `ufw show added` prints them, so existing rules
-# can be compared against these strings. ufw writes port ranges with a colon.
+# llm_egress_ports, plus, on a host that uses Ollama hosts, WireGuard and
+# the Ollama hosts' port inside the tunnel.
+firewall_egress_ports: >-
+  {{ llm_egress_ports
+     + ([llm_wg_port ~ '/udp', llm_ollama_port ~ '/tcp'] if llm_ollama_remote | bool else []) }}
+
+# The tunnel addresses of the hosts that use this Ollama host.
+firewall_ollama_clients: "{{ llm_ollama_fronts | map('extract', hostvars, 'llm_wg_address') | list }}"
+
+# ufw rules for llm_allowed_networks (or, on an Ollama host, the WireGuard
+# port and the Ollama port inside the tunnel), llm_ssh_allowed_networks and
+# outbound traffic, written exactly as `ufw show added` prints them, so
+# existing rules can be compared against these strings. ufw writes port
+# ranges with a colon.
 firewall_wanted_ufw_rules: >-
   {%- set rules = [] -%}
+  {%- if llm_ollama_host | bool -%}
+  {%- if llm_wg_allowed_networks | length == 0 -%}
+  {%- set _ = rules.append('ufw allow ' ~ llm_wg_port ~ '/udp') -%}
+  {%- endif -%}
+  {%- for net in llm_wg_allowed_networks -%}
+  {%- set _ = rules.append('ufw allow from ' ~ net ~ ' to any port ' ~ llm_wg_port ~ ' proto udp') -%}
+  {%- endfor -%}
+  {%- for addr in firewall_ollama_clients -%}
+  {%- set _ = rules.append('ufw allow in on wg-llm from ' ~ addr ~ ' to any port ' ~ llm_ollama_port ~ ' proto tcp') -%}
+  {%- endfor -%}
+  {%- else -%}
   {%- for net in llm_allowed_networks -%}
   {%- set _ = rules.append('ufw allow from ' ~ net ~ ' to any port ' ~ llm_web_port ~ ' proto tcp') -%}
   {%- endfor -%}
+  {%- endif -%}
   {%- for net in llm_ssh_allowed_networks -%}
   {%- set _ = rules.append('ufw allow from ' ~ net ~ ' to any port 22 proto tcp') -%}
   {%- endfor -%}
-  {%- for port in firewall_egress_ufw_ports + llm_egress_ports -%}
+  {%- for port in firewall_egress_ufw_ports + firewall_egress_ports -%}
   {%- set _ = rules.append('ufw allow out ' ~ port | replace('-', ':')) -%}
   {%- endfor -%}
   {{ rules }}

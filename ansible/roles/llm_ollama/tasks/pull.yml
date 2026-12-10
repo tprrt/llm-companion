@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+---
+# llm_pull_models: run once the handlers have restarted the services. Skip it
+# on cloud-init first-boot runs, which reboot during a multi-GB download.
+- name: Start llm-ollama
+  ansible.builtin.systemd:
+    name: llm-ollama
+    scope: user
+    state: started
+
+- name: Wait for Ollama to be ready
+  ansible.builtin.command:
+    cmd: podman exec llm-ollama-ollama ollama list
+  register: llm_ollama_ready
+  changed_when: false
+  retries: 30
+  delay: 5
+  until: llm_ollama_ready.rc == 0
+
+- name: Run pull-models.sh
+  ansible.builtin.command:
+    cmd: "{{ ansible_facts['user_dir'] }}/.local/bin/pull-models.sh --yes"
+  changed_when: true

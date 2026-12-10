@@ -16,8 +16,8 @@
 #   32k ctx → expected to fit 12 GB VRAM
 #
 # Create with:
-#   podman cp Modelfile.mimo-v2.6-9b llm-companion-ollama:/tmp/
-#   podman exec -it llm-companion-ollama ollama create mimo-v2.6-9b-q8_0-32k \
+#   podman cp Modelfile.mimo-v2.6-9b llm-ollama-ollama:/tmp/
+#   podman exec -it llm-ollama-ollama ollama create mimo-v2.6-9b-q8_0-32k \
 #       -f /tmp/Modelfile.mimo-v2.6-9b
 #
 # pull-models.sh does this automatically.

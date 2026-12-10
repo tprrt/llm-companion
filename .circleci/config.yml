@@ -94,7 +94,7 @@ jobs:
           command: hadolint Dockerfile
 
   # ---------------------------------------------------------------------------
-  # caddy-validate — formatting and syntax check for the Caddyfile
+  # caddy-validate — formatting and syntax check for the Caddyfiles
   #
   # caddy fmt exits 1 if the file is not already formatted.
   # Fix locally with: caddy fmt --overwrite caddy/Caddyfile
@@ -110,7 +110,7 @@ jobs:
           # Snapshot the original, format in-place, diff against the snapshot.
           # Fix locally with: caddy fmt --overwrite caddy/Caddyfile
           command: |
-            for f in caddy/Caddyfile caddy/public.caddy; do
+            for f in caddy/Caddyfile caddy/public.caddy caddy/ollama.caddy; do
               cp "$f" /tmp/caddy.orig
               caddy fmt --overwrite "$f"
               if ! diff -u /tmp/caddy.orig "$f"; then
@@ -120,14 +120,26 @@ jobs:
             done
       - run:
           name: Validate Caddyfile syntax
-          command: OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c caddy validate --config caddy/Caddyfile
+          command: |
+            OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c \
+              OLLAMA_UPSTREAMS=http://host.containers.internal:11435 OLLAMA_BACKEND_KEY=sk-d \
+              caddy validate --config caddy/Caddyfile
       - run:
           name: Validate Caddyfile syntax with llm_tls_hostnames
           # The environment kube/stack.yml.j2 gives Caddy when llm_tls_hostnames
           # is set.
           command: |
             OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c \
+              OLLAMA_UPSTREAMS=http://host.containers.internal:11435 OLLAMA_BACKEND_KEY=sk-d \
               LLM_SITE_ADDRESS="localhost:8080, llm.lan:8080" \
+              caddy validate --config caddy/Caddyfile
+      - run:
+          name: Validate Caddyfile syntax with Ollama hosts
+          # The environment kube/stack.yml.j2 gives Caddy with hosts in the
+          # llm_ollama group.
+          command: |
+            OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c \
+              OLLAMA_UPSTREAMS="http://10.77.0.2:11435 http://10.77.0.3:11435" OLLAMA_BACKEND_KEY=sk-d \
               caddy validate --config caddy/Caddyfile
       - run:
           name: Validate Caddyfile syntax with the public site
@@ -136,7 +148,11 @@ jobs:
           command: |
             cat caddy/Caddyfile caddy/public.caddy > /tmp/Caddyfile.public
             OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c LLM_PUBLIC_HOSTNAME=llm.example.org \
+              OLLAMA_UPSTREAMS=http://host.containers.internal:11435 OLLAMA_BACKEND_KEY=sk-d \
               caddy validate --config /tmp/Caddyfile.public --adapter caddyfile
+      - run:
+          name: Validate the Caddyfile of Ollama's pod
+          command: OLLAMA_KEYS='sk-a|sk-b' caddy validate --config caddy/ollama.caddy --adapter caddyfile
 
   # ---------------------------------------------------------------------------
   # ansible-lint — lint all Ansible playbooks and roles
@@ -156,10 +172,10 @@ jobs:
   # ---------------------------------------------------------------------------
   # kube-validate — schema-validate Kubernetes YAML with kubeconform
   #
-  # Renders kube/stack.yml.j2 for the cpu, rocm and cuda build targets with
-  # scripts/render-stack.sh (the same Ansible template engine the playbook
-  # uses) and validates each result. caddy-validate checks the Caddyfile the
-  # template embeds.
+  # Renders kube/stack.yml.j2 for the cpu, rocm and cuda build targets, and
+  # kube/ollama.yml.j2, with scripts/render-stack.sh (the same Ansible
+  # template engine the playbook uses) and validates each result.
+  # caddy-validate checks the Caddyfiles they embed, from caddy/.
   # ---------------------------------------------------------------------------
   kube-validate:
     executor: docker-alpine
@@ -186,8 +202,14 @@ jobs:
             done
             LLM_TLS_HOSTNAMES=llm.lan LLM_PUBLIC_HOSTNAME=llm.example.org ./scripts/render-stack.sh cpu /tmp/stack-tls.yml
             LLM_ANUBIS=false ./scripts/render-stack.sh cpu /tmp/stack-no-anubis.yml
+            LLM_OLLAMA_URLS=http://10.77.0.2:11435,http://10.77.0.3:11435 \
+              ./scripts/render-stack.sh cpu /tmp/stack-remote.yml
+            for target in cpu rocm cuda; do
+              LLM_OLLAMA_POD=true ./scripts/render-stack.sh "${target}" "/tmp/ollama-${target}.yml"
+            done
             kubeconform -strict -summary /tmp/stack-cpu.yml /tmp/stack-rocm.yml /tmp/stack-cuda.yml \
-              /tmp/stack-tls.yml /tmp/stack-no-anubis.yml
+              /tmp/stack-tls.yml /tmp/stack-no-anubis.yml /tmp/stack-remote.yml \
+              /tmp/ollama-cpu.yml /tmp/ollama-rocm.yml /tmp/ollama-cuda.yml
 
   # ---------------------------------------------------------------------------
   # test-pull-models — model selection of pull-models.sh per hardware profile

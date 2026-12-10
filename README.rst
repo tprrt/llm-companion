@@ -30,15 +30,14 @@ Stack architecture
      ▼
    llm-companion Pod: one network namespace, containers talk over localhost
 
-   caddy :8080 (HTTPS only), the only published port; outside the host,
-   reachable only through 443
-     ├─ /ollama/api/*, /ollama/v1/*   Ollama keys   → ollama :11434
+   caddy :8080 (HTTPS only), the only port other hosts reach, through 443
+     ├─ /ollama/api/*, /ollama/v1/*   Ollama keys   → host :11435, Ollama's key
      ├─ /searxng/*                    SearXNG keys  → searxng :8888
      └─ everything else               own login     → open-webui :3000
                                       (through anubis :8923, see `Anubis`_)
 
    open-webui :3000
-     ├─ chats, task model, embeddings  → ollama :11434
+     ├─ chats, task model, embeddings  → host :11435, Ollama's key
      ├─ web search                     → searxng :8888
      ├─ document text extraction       → tika :9998
      ├─ document vectors               → pgvector :5432 (PostgreSQL)
@@ -47,11 +46,25 @@ Stack architecture
    llm-terminal Pod: its own network namespace
    open-terminal :8000, published on the host for Open WebUI only
 
+   llm-ollama Pod: its own network namespace, on this host or on Ollama
+   hosts (see `Ollama on other hosts`_)
+   caddy :11435, published on the host for the stack only
+     └─ requests with Ollama's key     → ollama :11434
+
 - Caddy publishes the only port other hosts reach; the other services are
   reachable only inside the pod
 - Open Terminal runs the commands of Open WebUI's agents in its own pod, so
-  those commands cannot reach Ollama, SearXNG, Tika or PostgreSQL. Its port
+  those commands cannot reach SearXNG, Tika or PostgreSQL. Its port
   (``llm_terminal_port``, 8000) is published on the host, and the firewall
+  drops it from other hosts
+- Ollama runs in its own pod, ``llm-ollama``, so that it restarts and
+  upgrades on its own, on this host or on others. Ollama has no
+  authentication: Caddy in that pod accepts only requests with the key in
+  ``~/.config/ollama/ollama-backend-key.env``, which Open WebUI and the
+  stack's Caddy send. The firewall cannot tell Open WebUI's connections
+  from Open Terminal's, which leave the host as the same user, so the key
+  is what keeps the agents' commands off Ollama. Its port
+  (``llm_ollama_port``, 11435) is published on the host, and the firewall
   drops it from other hosts
 - Open WebUI listens on 3000, not 8080, so it does not clash with Caddy
 - The host's Ollama and SearXNG keys are in ``~/.config/ollama/api-key.env``
@@ -88,9 +101,12 @@ Directory layout
    .
    ├── Dockerfile                    # Multi-stage: cpu, rocm and cuda targets
    │
-   ├── kube/                         # Kubernetes Pod manifests and Quadlet unit
+   ├── kube/                         # Kubernetes Pod manifests and Quadlet units
    │   ├── stack.yml.j2              # PVCs + ConfigMap + Pod; rendered per cpu / rocm / cuda
-   │   └── llm-companion.kube        # Quadlet .kube unit — manages the pod via systemd
+   │   ├── ollama-container.yml.j2   # The Ollama container, included by ollama.yml.j2
+   │   ├── ollama.yml.j2             # Pod of an Ollama host: Ollama and its key check
+   │   ├── llm-companion.kube        # Quadlet .kube unit — manages the pod via systemd
+   │   └── llm-ollama.kube           # Quadlet .kube unit of an Ollama host
    │
    ├── ansible/                      # Ansible playbook and roles
    │   ├── site.yml                  # Top-level playbook
@@ -101,10 +117,14 @@ Directory layout
    │       ├── common/               # Dirs, linger, subuid/subgid
    │       ├── firewall/             # firewalld (Fedora) or ufw (Debian)
    │       ├── podman/               # Install Podman, SELinux boolean, build image
+   │       ├── ollama_link/          # WireGuard tunnel and key to the Ollama hosts
+   │       ├── llm_ollama/           # Ollama host: manifest, secrets, service
    │       └── llm_stack/            # Render manifest, secrets, service; backups, health check
    │
    ├── caddy/
-   │   └── Caddyfile                 # The Caddy config, embedded in the rendered manifest
+   │   ├── Caddyfile                 # The stack's Caddy config, embedded in the rendered manifest
+   │   ├── public.caddy              # Its public site, added when llm_public_hostname is set
+   │   └── ollama.caddy              # Caddy in the llm-ollama pod: Ollama's key check
    │
    ├── modelfiles/                   # Manual alternatives to scripts/pull-models.sh
    │   ├── Modelfile.flint-40b
@@ -125,7 +145,7 @@ Directory layout
    │   ├── backup.sh                 # Back up into a restic repository
    │   ├── restore-drill.sh          # Restore a snapshot into a VM and check it
    │   ├── functional-tests.sh       # On-demand behavioral checks (real inference, search, auth)
-   │   ├── render-stack.sh           # Render kube/stack.yml.j2 by hand for podman kube play
+   │   ├── render-stack.sh           # Render a pod template by hand for podman kube play
    │   └── bench-models.py           # Measure model speed, memory, tool calls and image input
    │
    ├── tests/
@@ -627,6 +647,10 @@ The playbook handles everything in order:
   DHCP and ``llm_egress_ports`` (firewalld on Fedora, in its own
   ``llm-companion`` default zone; ufw on Debian)
 - **podman**: installs Podman + buildah, sets SELinux boolean, builds the Ollama image
+- **ollama_link**: the WireGuard tunnel, only with Ollama hosts, see
+  `Ollama on other hosts`_
+- **llm_ollama**: renders ``kube/ollama.yml.j2``, Ollama's pod, and its
+  secrets, installs and enables its service
 - **llm_stack**: renders ``kube/stack.yml.j2`` for the host's GPU, generates API key and secrets, installs and enables the service
 
 To accept connections only from your LAN or VPN, list the networks in
@@ -1026,6 +1050,65 @@ On a 4 GB device (2 GB effective after the default 2 GB reserve),
 effective.
 Models above the hardware gate are automatically skipped.
 
+Ollama on other hosts
+~~~~~~~~~~~~~~~~~~~~~
+
+Ollama can run on other hosts, such as GPU servers, while one host runs the
+rest of the stack. List them in the ``llm_ollama`` inventory group, and give
+every host of both kinds an IPv4 address in the WireGuard tunnel:
+
+.. code-block:: yaml
+
+   all:
+     children:
+       llm_companion:
+         hosts:
+           front:
+             ansible_host: 192.168.1.100
+             llm_wg_address: 10.77.0.1
+       llm_ollama:
+         hosts:
+           gpu1:
+             ansible_host: 192.168.1.101
+             ollama_build_target: cuda
+             llm_wg_address: 10.77.0.2
+           gpu2:
+             ansible_host: 192.168.1.102
+             ollama_build_target: rocm
+             llm_wg_address: 10.77.0.3
+
+Run the playbook on all of them the first time: each host reads its peers'
+WireGuard public keys over SSH, and the Ollama hosts read the key of the
+hosts that use them. Later runs may use ``--limit``.
+
+- An Ollama host runs only the ``llm-ollama`` service, which accepts the
+  key of each host that runs the stack. Its firewall accepts WireGuard on
+  ``llm_wg_port`` (51820/udp) from ``llm_wg_allowed_networks`` (every
+  source when empty), and ``llm_ollama_port`` (11435/tcp) only through the
+  tunnel, from the other hosts' tunnel addresses; it has no web port.
+- The other hosts dial each Ollama host at ``llm_wg_endpoint``
+  (``ansible_host:51820`` by default) and run no Ollama of their own.
+  Open WebUI lists the models of every Ollama host and sends each request
+  to one that has the model, picked at random; its embeddings go to the
+  first Ollama host.
+- Caddy's ``/ollama/`` route sends each API request to any Ollama host, and
+  to another when one does not answer. It does not read the model from the
+  request: pull the models API clients use on every Ollama host.
+- Pull models on each Ollama host with ``pull-models.sh`` there, or with
+  ``llm_pull_models: true``.
+- ``check-services.sh`` on the stack's host checks each Ollama host through
+  the tunnel.
+- The Ollama hosts hold only models, which are pulled again: they have no
+  backups.
+
+Emptying the group brings Ollama back on the stack's host at the next run,
+without models. A host removed from the group keeps running until you stop
+it.
+
+To rehearse this in VMs, build the Ollama host's VM with ``--wg-port`` and
+set its ``llm_wg_endpoint`` to ``10.0.2.2:<port>``, the host as seen from
+the other VM.
+
 ----
 
 Updating the stack
@@ -1285,6 +1368,12 @@ change it in the database first, then in the file:
 ``open-webui-admin.env`` only sets the admin password when the account is
 first created; change it in Open WebUI instead.
 
+With Ollama hosts, delete ``ollama-backend-key.env`` and run the playbook
+on the stack's host and the Ollama hosts together.
+
+To replace a WireGuard key, delete ``/etc/wireguard/llm-companion.key`` and
+``llm-companion.pub`` on the host and run the playbook on it and its peers.
+
 The restic password protects every snapshot. To change it, add a key with
 the new password, write the password to the file, and remove the old key;
 then update the copy kept off the host:
@@ -1312,14 +1401,15 @@ Useful commands
    # Logs
    journalctl --user -u llm-companion -f
 
-   # Restart the pod (all containers)
+   # Restart the stack's pods; Ollama has its own service
    systemctl --user restart llm-companion
+   systemctl --user restart llm-ollama
 
    # List installed models
-   podman exec llm-companion-ollama ollama list
+   podman exec llm-ollama-ollama ollama list
 
    # Pull a model manually
-   podman exec -it llm-companion-ollama ollama pull qwen3.5:4b
+   podman exec -it llm-ollama-ollama ollama pull qwen3.5:4b
 
    # Apply a Caddyfile change: edit caddy/Caddyfile, re-run the playbook, then
    # restart (the ConfigMap is read when the pod is created)
@@ -1383,12 +1473,14 @@ Check that the ``Authorization`` header in ``opencode.json`` matches the key in
 
 **Open WebUI can't reach Ollama ("Connection refused")**
 
-All containers share the pod network namespace — Ollama must be listening on
-``0.0.0.0:11434`` within the pod. Check the Ollama container logs:
+Open WebUI reaches Ollama through the ``llm-ollama`` service, which
+``llm-companion`` starts. Check that it runs, then the Ollama container
+logs:
 
 .. code-block:: bash
 
-   podman logs llm-companion-ollama
+   systemctl --user status llm-ollama
+   podman logs llm-ollama-ollama
 
 If Ollama has not yet started, wait and retry. If it crashed, check:
 

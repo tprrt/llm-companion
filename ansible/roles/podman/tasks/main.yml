@@ -80,175 +80,183 @@
     state: started
     enabled: true
 
-# ── NVIDIA Container Toolkit (CUDA only) ──────────────────────────────────────
-# Podman's CDI (Container Device Interface) support needs the toolkit to
-# generate /etc/cdi/nvidia.yaml before the cuda stack manifest's
-# resources.limits."nvidia.com/gpu=all" request can resolve to a real device.
-# Assumes the NVIDIA driver itself (nvidia-smi) is already installed by the
-# operator — same assumption already made for ROCm packages above.
-- name: Add NVIDIA Container Toolkit repo (RedHat)
-  ansible.builtin.get_url:
-    url: https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo
-    dest: /etc/yum.repos.d/nvidia-container-toolkit.repo
-    mode: "0644" # NOSONAR — standard repo file, world-readable is intentional
-  become: true
-  when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "RedHat"
+# GPU access for Ollama's container: not on a host that uses Ollama hosts.
+- name: Set up the GPU for Ollama
+  when: not llm_ollama_remote | bool
+  block:
+    # ── NVIDIA Container Toolkit (CUDA only) ──────────────────────────────────────
+    # Podman's CDI (Container Device Interface) support needs the toolkit to
+    # generate /etc/cdi/nvidia.yaml before the cuda stack manifest's
+    # resources.limits."nvidia.com/gpu=all" request can resolve to a real device.
+    # Assumes the NVIDIA driver itself (nvidia-smi) is already installed by the
+    # operator — same assumption already made for ROCm packages above.
+    - name: Add NVIDIA Container Toolkit repo (RedHat)
+      ansible.builtin.get_url:
+        url: https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo
+        dest: /etc/yum.repos.d/nvidia-container-toolkit.repo
+        mode: "0644" # NOSONAR — standard repo file, world-readable is intentional
+      become: true
+      when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "RedHat"
 
-- name: Add NVIDIA Container Toolkit GPG key (Debian)
-  ansible.builtin.get_url:
-    url: https://nvidia.github.io/libnvidia-container/gpgkey
-    dest: /usr/share/keyrings/nvidia-container-toolkit-keyring.asc
-    mode: "0644" # NOSONAR — standard GPG key file, world-readable is intentional
-  become: true
-  when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "Debian"
+    - name: Add NVIDIA Container Toolkit GPG key (Debian)
+      ansible.builtin.get_url:
+        url: https://nvidia.github.io/libnvidia-container/gpgkey
+        dest: /usr/share/keyrings/nvidia-container-toolkit-keyring.asc
+        mode: "0644" # NOSONAR — standard GPG key file, world-readable is intentional
+      become: true
+      when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "Debian"
 
-- name: Add NVIDIA Container Toolkit repo (Debian)
-  ansible.builtin.apt_repository:
-    repo: "deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.asc] https://nvidia.github.io/libnvidia-container/stable/deb/$(ARCH) /"
-    filename: nvidia-container-toolkit
-    state: present
-  become: true
-  when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "Debian"
+    - name: Add NVIDIA Container Toolkit repo (Debian)
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.asc] https://nvidia.github.io/libnvidia-container/stable/deb/$(ARCH) /"
+        filename: nvidia-container-toolkit
+        state: present
+      become: true
+      when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "Debian"
 
-- name: Install nvidia-container-toolkit (RedHat)
-  ansible.builtin.dnf:
-    name: nvidia-container-toolkit
-    state: present
-  become: true
-  when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "RedHat"
+    - name: Install nvidia-container-toolkit (RedHat)
+      ansible.builtin.dnf:
+        name: nvidia-container-toolkit
+        state: present
+      become: true
+      when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "RedHat"
 
-- name: Install nvidia-container-toolkit (Debian)
-  ansible.builtin.apt:
-    name: nvidia-container-toolkit
-    state: present
-    update_cache: true
-  become: true
-  when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "Debian"
+    - name: Install nvidia-container-toolkit (Debian)
+      ansible.builtin.apt:
+        name: nvidia-container-toolkit
+        state: present
+        update_cache: true
+      become: true
+      when: ollama_build_target == 'cuda' and ansible_facts['os_family'] == "Debian"
 
-- name: Check if a CDI spec already exists for NVIDIA
-  ansible.builtin.stat:
-    path: /etc/cdi/nvidia.yaml
-  register: podman_nvidia_cdi_check
-  when: ollama_build_target == 'cuda'
+    - name: Check if a CDI spec already exists for NVIDIA
+      ansible.builtin.stat:
+        path: /etc/cdi/nvidia.yaml
+      register: podman_nvidia_cdi_check
+      when: ollama_build_target == 'cuda'
 
-- name: Generate CDI spec for NVIDIA GPUs
-  ansible.builtin.command:
-    cmd: nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
-  become: true
-  when: ollama_build_target == 'cuda' and not podman_nvidia_cdi_check.stat.exists
-  changed_when: true
+    - name: Generate CDI spec for NVIDIA GPUs
+      ansible.builtin.command:
+        cmd: nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+      become: true
+      when: ollama_build_target == 'cuda' and not podman_nvidia_cdi_check.stat.exists
+      changed_when: true
 
-- name: Verify the CDI spec exposes an all-GPUs device
-  ansible.builtin.command:
-    cmd: grep -q "nvidia.com/gpu=all" /etc/cdi/nvidia.yaml
-  when: ollama_build_target == 'cuda'
-  changed_when: false
+    - name: Verify the CDI spec exposes an all-GPUs device
+      ansible.builtin.command:
+        cmd: grep -q "nvidia.com/gpu=all" /etc/cdi/nvidia.yaml
+      when: ollama_build_target == 'cuda'
+      changed_when: false
 
-# ── AMD GPU devices (ROCm only) ───────────────────────────────────────────────
-# A CDI spec for /dev/kfd and the /dev/dri nodes present now, which the rocm
-# stack manifest requests as amd.com/gpu=all instead of a privileged
-# container. Re-run the playbook after adding a GPU.
-- name: Look for the AMD GPU compute device
-  ansible.builtin.stat:
-    path: /dev/kfd
-  register: podman_kfd_check
-  when: ollama_build_target == 'rocm'
+    # ── AMD GPU devices (ROCm only) ───────────────────────────────────────────────
+    # A CDI spec for /dev/kfd and the /dev/dri nodes present now, which the rocm
+    # stack manifest requests as amd.com/gpu=all instead of a privileged
+    # container. Re-run the playbook after adding a GPU.
+    - name: Look for the AMD GPU compute device
+      ansible.builtin.stat:
+        path: /dev/kfd
+      register: podman_kfd_check
+      when: ollama_build_target == 'rocm'
 
-- name: Check that the AMD GPU compute device exists
-  ansible.builtin.assert:
-    that: podman_kfd_check.stat.exists
-    fail_msg: >-
-      /dev/kfd is missing: the amdgpu driver is not loaded, or this host has
-      no AMD GPU. Use ollama_build_target=cpu or cuda instead.
-    quiet: true
-  when: ollama_build_target == 'rocm'
+    - name: Check that the AMD GPU compute device exists
+      ansible.builtin.assert:
+        that: podman_kfd_check.stat.exists
+        fail_msg: >-
+          /dev/kfd is missing: the amdgpu driver is not loaded, or this host has
+          no AMD GPU. Use ollama_build_target=cpu or cuda instead.
+        quiet: true
+      when: ollama_build_target == 'rocm'
 
-- name: Find the DRM device nodes
-  ansible.builtin.find:
-    paths: /dev/dri
-    patterns: ["card*", "renderD*"]
-    file_type: any
-  register: podman_dri_nodes
-  when: ollama_build_target == 'rocm'
+    - name: Find the DRM device nodes
+      ansible.builtin.find:
+        paths: /dev/dri
+        patterns: ["card*", "renderD*"]
+        file_type: any
+      register: podman_dri_nodes
+      when: ollama_build_target == 'rocm'
 
-- name: Write the CDI spec for AMD GPUs
-  ansible.builtin.copy:
-    dest: /etc/cdi/amd.yaml
-    content: |
-      # Written by the llm-companion playbook (podman role).
-      cdiVersion: "0.6.0"
-      kind: amd.com/gpu
-      devices:
-        - name: all
-          containerEdits:
-            deviceNodes:
-              - path: /dev/kfd
-      {% for node in podman_dri_nodes.files | map(attribute='path') | sort %}
-              - path: {{ node }}
-      {% endfor %}
-    mode: "0644" # NOSONAR — CDI specs are read by every user's Podman
-  become: true
-  when: ollama_build_target == 'rocm'
-  notify: llm-companion changed
+    - name: Write the CDI spec for AMD GPUs
+      ansible.builtin.copy:
+        dest: /etc/cdi/amd.yaml
+        content: |
+          # Written by the llm-companion playbook (podman role).
+          cdiVersion: "0.6.0"
+          kind: amd.com/gpu
+          devices:
+            - name: all
+              containerEdits:
+                deviceNodes:
+                  - path: /dev/kfd
+          {% for node in podman_dri_nodes.files | map(attribute='path') | sort %}
+                  - path: {{ node }}
+          {% endfor %}
+        mode: "0644" # NOSONAR — CDI specs are read by every user's Podman
+      become: true
+      when: ollama_build_target == 'rocm'
+      notify: llm-ollama changed
 
-# /dev/kfd is labelled hsa_device_t, which container_use_dri_devices does not
-# cover: without this boolean, SELinux denies it to the container.
-- name: Check SELinux boolean container_use_devices (RedHat, ROCm)
-  ansible.builtin.command:
-    cmd: getsebool container_use_devices
-  when: ollama_build_target == 'rocm' and ansible_facts['os_family'] == "RedHat"
-  register: podman_sebool_devices
-  changed_when: false
+    # /dev/kfd is labelled hsa_device_t, which container_use_dri_devices does not
+    # cover: without this boolean, SELinux denies it to the container.
+    - name: Check SELinux boolean container_use_devices (RedHat, ROCm)
+      ansible.builtin.command:
+        cmd: getsebool container_use_devices
+      when: ollama_build_target == 'rocm' and ansible_facts['os_family'] == "RedHat"
+      register: podman_sebool_devices
+      changed_when: false
 
-- name: Enable SELinux boolean container_use_devices (RedHat, ROCm)
-  ansible.builtin.command:
-    cmd: setsebool -P container_use_devices on
-  become: true
-  when: >-
-    ollama_build_target == 'rocm' and ansible_facts['os_family'] == "RedHat"
-    and 'on' not in podman_sebool_devices.stdout
-  changed_when: true
+    - name: Enable SELinux boolean container_use_devices (RedHat, ROCm)
+      ansible.builtin.command:
+        cmd: setsebool -P container_use_devices on
+      become: true
+      when: >-
+        ollama_build_target == 'rocm' and ansible_facts['os_family'] == "RedHat"
+        and 'on' not in podman_sebool_devices.stdout
+      changed_when: true
 
 # ── Build Ollama image ────────────────────────────────────────────────────────
 # The image is labelled with the checksum of the Dockerfile it was built from,
 # so that bumping the base image in the Dockerfile triggers a rebuild on the
-# next playbook run instead of keeping the old image forever.
-- name: Create the Ollama image build directory
-  ansible.builtin.file:
-    path: "{{ podman_build_dir }}"
-    state: directory
-    mode: "0755" # NOSONAR — holds only the public Dockerfile
+# next playbook run instead of keeping the old image forever. Not built on a
+# host that uses Ollama hosts.
+- name: Build the Ollama image
+  when: not llm_ollama_remote | bool
+  block:
+    - name: Create the Ollama image build directory
+      ansible.builtin.file:
+        path: "{{ podman_build_dir }}"
+        state: directory
+        mode: "0755" # NOSONAR — holds only the public Dockerfile
 
-# The Dockerfile copies nothing in: it is the whole build context.
-- name: Copy the Dockerfile to the build directory
-  ansible.builtin.copy:
-    src: "{{ llm_repo_dir }}/Dockerfile"
-    dest: "{{ podman_build_dir }}/Dockerfile"
-    mode: "0644" # NOSONAR — public build recipe
+    # The Dockerfile copies nothing in: it is the whole build context.
+    - name: Copy the Dockerfile to the build directory
+      ansible.builtin.copy:
+        src: "{{ llm_repo_dir }}/Dockerfile"
+        dest: "{{ podman_build_dir }}/Dockerfile"
+        mode: "0644" # NOSONAR — public build recipe
 
-- name: Checksum the Dockerfile
-  ansible.builtin.stat:
-    path: "{{ podman_build_dir }}/Dockerfile"
-    checksum_algorithm: sha256
-  register: podman_dockerfile_stat
+    - name: Checksum the Dockerfile
+      ansible.builtin.stat:
+        path: "{{ podman_build_dir }}/Dockerfile"
+        checksum_algorithm: sha256
+      register: podman_dockerfile_stat
 
-- name: Inspect the existing Ollama image
-  ansible.builtin.command:
-    cmd: podman image inspect {{ ollama_image_tag }}
-  register: podman_ollama_image_check
-  failed_when: false
-  changed_when: false
+    - name: Inspect the existing Ollama image
+      ansible.builtin.command:
+        cmd: podman image inspect {{ ollama_image_tag }}
+      register: podman_ollama_image_check
+      failed_when: false
+      changed_when: false
 
-- name: Build Ollama image from project directory
-  ansible.builtin.command:
-    cmd: >-
-      podman build --target {{ ollama_build_target }}
-      --label llm-companion.dockerfile-sha256={{ podman_dockerfile_stat.stat.checksum }}
-      -t {{ ollama_image_tag }} {{ podman_build_dir }}
-  register: podman_ollama_build_result
-  changed_when: podman_ollama_build_result.rc == 0
-  notify: llm-companion changed
-  when: >-
-    podman_ollama_image_check.rc != 0
-    or ((podman_ollama_image_check.stdout | from_json)[0].Labels | default({}, true)).get('llm-companion.dockerfile-sha256')
-    != podman_dockerfile_stat.stat.checksum
+    - name: Build Ollama image from project directory
+      ansible.builtin.command:
+        cmd: >-
+          podman build --target {{ ollama_build_target }}
+          --label llm-companion.dockerfile-sha256={{ podman_dockerfile_stat.stat.checksum }}
+          -t {{ ollama_image_tag }} {{ podman_build_dir }}
+      register: podman_ollama_build_result
+      changed_when: podman_ollama_build_result.rc == 0
+      notify: llm-ollama changed
+      when: >-
+        podman_ollama_image_check.rc != 0
+        or ((podman_ollama_image_check.stdout | from_json)[0].Labels | default({}, true)).get('llm-companion.dockerfile-sha256')
+        != podman_dockerfile_stat.stat.checksum

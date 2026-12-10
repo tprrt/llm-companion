@@ -35,7 +35,7 @@ die()   { echo -e "${RED}[ERR]${NC}   $*" >&2; exit 1; }
 
 # ── Options ───────────────────────────────────────────────────────────────────
 # Container name follows the podman play kube convention: <pod>-<container>
-CONTAINER_NAME="llm-companion-ollama"
+CONTAINER_NAME="llm-ollama-ollama"
 RESERVE_GB=2
 MODE="best"     # "best" | "all"
 LIST_ONLY=false
@@ -120,7 +120,7 @@ echo ""
 # ── Container check ───────────────────────────────────────────────────────────
 if ! $LIST_ONLY; then
     podman inspect "${CONTAINER_NAME}" &>/dev/null || \
-        die "Container '${CONTAINER_NAME}' is not running.\n  systemctl --user start llm-companion"
+        die "Container '${CONTAINER_NAME}' is not running.\n  systemctl --user start llm-ollama"
 fi
 
 # ── Model catalogue ───────────────────────────────────────────────────────────

@@ -7,8 +7,22 @@
   # To target only a subset: ansible-playbook ... --limit llm_companion
   hosts: all
   gather_facts: true
+  # Ollama (llm_ollama) runs on the stack's host (llm_stack), or on the hosts
+  # of the llm_ollama group, which the others reach through WireGuard
+  # (ollama_link).
   roles:
     - common
     - firewall
     - podman
-    - llm_stack
+    - role: ollama_link
+      when: llm_ollama_host | bool or llm_ollama_remote | bool
+    - role: llm_ollama
+      when: not llm_ollama_remote | bool
+    - role: llm_stack
+      when: not llm_ollama_host | bool
+  post_tasks:
+    - name: Pull Ollama models
+      ansible.builtin.include_role:
+        name: llm_ollama
+        tasks_from: pull
+      when: llm_pull_models | bool and not llm_ollama_remote | bool

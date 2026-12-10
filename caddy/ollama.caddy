@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+# Caddy in the llm-ollama pod (kube/ollama.yml.j2): Ollama's key check.
+# Plain HTTP: the port is open only to this host, or through WireGuard.
+{
+	admin off
+	auto_https off
+}
+
+:11435 {
+	# OLLAMA_KEYS: accepted keys as key1|key2|...; unset matches nothing.
+	@unauthorized not header_regexp Authorization "^Bearer ({$OLLAMA_KEYS:$^})$"
+	respond @unauthorized "Unauthorized" 401
+
+	reverse_proxy localhost:11434 {
+		header_up -Authorization
+	}
+}

@@ -12,8 +12,8 @@
 #   16k ctx → expected to fit 20 GB VRAM
 #
 # Create with:
-#   podman cp Modelfile.gemma4-26b llm-companion-ollama:/tmp/
-#   podman exec -it llm-companion-ollama ollama create gemma4-26b-16k \
+#   podman cp Modelfile.gemma4-26b llm-ollama-ollama:/tmp/
+#   podman exec -it llm-ollama-ollama ollama create gemma4-26b-16k \
 #       -f /tmp/Modelfile.gemma4-26b
 #
 # pull-models.sh does this automatically.

@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+# {{ ansible_managed }}
+[Interface]
+Address = {{ llm_wg_address }}/32
+{% if llm_ollama_host | bool %}
+ListenPort = {{ llm_wg_port }}
+{% endif %}
+# The private key stays in its own file.
+PostUp = wg set %i private-key {{ ollama_link_key }}
+{% for result in ollama_link_peer_keys.results %}
+
+# {{ result.item }}
+[Peer]
+PublicKey = {{ result.stdout }}
+AllowedIPs = {{ hostvars[result.item].llm_wg_address }}/32
+{% if not llm_ollama_host | bool %}
+Endpoint = {{ hostvars[result.item].llm_wg_endpoint }}
+# Keeps NAT and firewall state open, so that the Ollama host can answer.
+PersistentKeepalive = 25
+{% endif %}
+{% endfor %}

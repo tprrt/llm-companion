@@ -10,11 +10,13 @@ stack does for background tasks.
 
 Examples (models must already be pulled):
   ./scripts/bench-models.py qwen3.5:4b ministral-3:3b
-  ./scripts/bench-models.py --ctx 16384 --vision --container llm-companion-ollama gemma4:e4b
+  ./scripts/bench-models.py --ctx 16384 --vision --container llm-ollama-ollama gemma4:e4b
   ./scripts/bench-models.py --url http://127.0.0.1:11434 --runs 5 mimo-v2.6:9b
 
 --url defaults to http://127.0.0.1:11434, which the stack does not publish:
 run it inside the pod (podman exec) or against a separate Ollama instance.
+The port the stack publishes, 11435, needs Ollama's key and the host's CA,
+which this script does not send.
 """
 import argparse
 import base64

@@ -12,8 +12,8 @@
 # a 32k KV cache on a 24 GB card.
 #
 # Create with:
-#   podman cp Modelfile.flint-40b llm-companion-ollama:/tmp/
-#   podman exec -it llm-companion-ollama ollama create flint-40b-32k \
+#   podman cp Modelfile.flint-40b llm-ollama-ollama:/tmp/
+#   podman exec -it llm-ollama-ollama ollama create flint-40b-32k \
 #       -f /tmp/Modelfile.flint-40b
 #
 # pull-models.sh does this automatically.
