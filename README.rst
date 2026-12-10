@@ -1068,6 +1068,9 @@ The service stops for about a minute while the volumes are exported. The
 repository is ``~/llm-companion-backups/restic`` unless
 ``llm_backup_restic_repository`` names another, e.g. ``sftp:user@host:/path``
 or an S3 bucket, with its credentials in ``~/.config/ollama/restic.env``.
+The default is on the host's own disk, which does not survive losing the
+host or the disk: set ``llm_backup_restic_repository`` to another host or
+a bucket in production.
 Keep a copy of the repository password, ``~/.config/ollama/restic-password``,
 off the host: without it the backups cannot be read. Earlier releases saved
 unencrypted ``llm-*-<timestamp>.tar`` archives in
