@@ -105,6 +105,12 @@ llm_healthcheck_interval: "5min"
 # Requires the service to be startable (i.e. not a cloud-init first-boot run).
 llm_pull_models: false
 
+# Models to pull on a host that runs Ollama, as catalogue tags from
+# scripts/pull-models.sh (e.g. ["qwen3.5:4b", "flint:40b"]); set it per host
+# to place models on Ollama hosts. The embedding and task models are added.
+# Empty: the best fitting model per use case. Models are never removed.
+llm_ollama_models: []
+
 # ── Ollama build ──────────────────────────────────────────────────────────────
 # Build target: 'cpu', 'rocm', or 'cuda'.
 # This is the fallback default. scripts/setup-host.sh normally supplies a

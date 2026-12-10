@@ -20,3 +20,4 @@ all:
     #       ansible_user: fedora
     #       ollama_build_target: cuda
     #       llm_wg_address: 10.77.0.2
+    #       llm_ollama_models: ["qwen3.8:27b"]   # optional placement

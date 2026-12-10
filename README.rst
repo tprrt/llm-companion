@@ -1105,10 +1105,12 @@ every host of both kinds an IPv4 address in the WireGuard tunnel:
              ansible_host: 192.168.1.101
              ollama_build_target: cuda
              llm_wg_address: 10.77.0.2
+             llm_ollama_models: ["qwen3.8:27b", "flint:40b"]
            gpu2:
              ansible_host: 192.168.1.102
              ollama_build_target: rocm
              llm_wg_address: 10.77.0.3
+             llm_ollama_models: ["qwen3.8:27b"]
 
 Run the playbook on all of them the first time: each host reads its peers'
 WireGuard public keys over SSH, and the Ollama hosts read the key of the
@@ -1127,8 +1129,11 @@ hosts that use them. Later runs may use ``--limit``.
 - Caddy's ``/ollama/`` route sends each API request to any Ollama host, and
   to another when one does not answer. It does not read the model from the
   request: pull the models API clients use on every Ollama host.
-- Pull models on each Ollama host with ``pull-models.sh`` there, or with
-  ``llm_pull_models: true``.
+- ``llm_ollama_models`` places models: with ``llm_pull_models: true``, each
+  host pulls its list, plus the embedding and task models; an empty list
+  pulls the best fitting model per use case. Models are never removed: run
+  ``podman exec llm-ollama-ollama ollama rm <model>`` on the host.
+  ``pull-models.sh --models`` does the same by hand.
 - ``check-services.sh`` on the stack's host checks each Ollama host through
   the tunnel.
 - The Ollama hosts hold only models, which are pulled again: they have no

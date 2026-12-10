@@ -14,6 +14,10 @@
 #   ./pull-models.sh --list       # dry run — show what would be pulled
 #   ./pull-models.sh --reserve N  # reserve N GB RAM (OS + stack + context, default: 2)
 #   ./pull-models.sh --yes        # skip the confirmation prompt (non-interactive)
+#   ./pull-models.sh --models qwen3.5:4b,flint:40b
+#                                 # these catalogue tags, plus the embedding
+#                                 # and task models; pulled even if they do
+#                                 # not seem to fit, with a warning
 #
 # Hardware detection can be overridden, e.g. to select CPU models on a GPU host
 # or to preview another machine's picks with --list:
@@ -37,13 +41,16 @@ die()   { echo -e "${RED}[ERR]${NC}   $*" >&2; exit 1; }
 # Container name follows the podman play kube convention: <pod>-<container>
 CONTAINER_NAME="llm-ollama-ollama"
 RESERVE_GB=2
-MODE="best"     # "best" | "all"
+MODE="best"     # "best" | "all" | "list"
+MODEL_LIST=""
 LIST_ONLY=false
 CONFIRM_YES=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --all)        MODE="all";        shift ;;
+        --models)     [[ $# -ge 2 && -n "$2" ]] || die "--models requires a comma-separated list of tags"
+                      MODE="list"; MODEL_LIST="$2"; shift 2 ;;
         --list)       LIST_ONLY=true;    shift ;;
         --reserve)    [[ $# -ge 2 ]] || die "--reserve requires a value"
                       RESERVE_GB="$2";  shift 2 ;;
@@ -299,6 +306,35 @@ if [[ "$MODE" == "best" ]]; then
             warn "No fitting model found for '${use}' on this hardware."
         fi
     done
+elif [[ "$MODE" == "list" ]]; then
+    IFS=',' read -r -a wanted <<< "${MODEL_LIST}"
+    for want in "${wanted[@]}"; do
+        found=false
+        for entry in "${MODELS[@]}"; do
+            IFS='|' read -r _n model_tag min_ram min_vram _ctx _ex arch accel categories _note <<< "$entry"
+            [[ "$model_tag" == "$want" ]] || continue
+            found=true
+            model_fits "$arch" "$accel" "$min_ram" "$min_vram" \
+                || warn "${want} does not seem to fit: $(get_skip_reason "$arch" "$accel" "$min_ram" "$min_vram")"
+            if [[ ! -v PULL_USES["$want"] ]]; then
+                PULL_USES["$want"]="${categories//,/ + }"
+                PULL_ORDER+=("$want")
+            fi
+            break
+        done
+        [[ "$found" == true ]] || die "${want} is not in the catalogue"
+    done
+    # Open WebUI sends its embeddings and background tasks to these: small
+    # enough for every host.
+    for pair in "embedding:EMBEDDING_PRIORITY" "task:TASK_PRIORITY"; do
+        best=$(find_best "${pair##*:}")
+        if [[ -z "$best" ]]; then
+            warn "No fitting model found for '${pair%%:*}' on this hardware."
+        elif [[ ! -v PULL_USES["$best"] ]]; then
+            PULL_USES["$best"]="${pair%%:*}"
+            PULL_ORDER+=("$best")
+        fi
+    done
 else
     # --all: every model that passes the hardware check
     for entry in "${MODELS[@]}"; do
@@ -331,7 +367,11 @@ for entry in "${MODELS[@]}"; do
     else
         reason=$(get_skip_reason "$arch" "$accel" "$min_ram" "$min_vram")
         # Fits the hardware, but another model won each of its categories.
-        [[ -n "$reason" ]] || reason="fits; a higher-ranked model was picked (--all pulls it)"
+        if [[ -z "$reason" && "$MODE" == "list" ]]; then
+            reason="fits; not in --models"
+        elif [[ -z "$reason" ]]; then
+            reason="fits; a higher-ranked model was picked (--all pulls it)"
+        fi
         printf "  %-22s %-28s %-10s ${CYAN}%-6s${NC} %s\n" \
             "$name" "$model_tag" "$size" "skip" "$reason"
     fi
