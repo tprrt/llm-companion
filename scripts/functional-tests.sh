@@ -126,10 +126,12 @@ except Exception:
         return
     fi
 
+    # think: false, as a reasoning model can think for minutes on a CPU;
+    # models that cannot think accept it too.
     local gen_body
     gen_body=$(python3 -c '
 import json, sys
-print(json.dumps({"model": sys.argv[1], "prompt": "Say OK.", "stream": False}))
+print(json.dumps({"model": sys.argv[1], "prompt": "Say OK.", "stream": False, "think": False}))
 ' "${model}")
 
     local gen_raw curl_rc
