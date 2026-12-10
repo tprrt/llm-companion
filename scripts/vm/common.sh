@@ -39,7 +39,7 @@ auto_detect_name() {
 }
 
 # Sources <name>.conf; sets DISTRO, RAM_GB, CPUS, DISK_GB, SSH_PORT, WEB_PORT,
-# VM_USER and VM_GROUPS.
+# WG_PORT, VM_USER and VM_GROUPS.
 load_conf() {
     local name="$1"
     local conf="${VM_DIR}/${name}.conf"
@@ -58,6 +58,7 @@ CPUS=${CPUS}
 DISK_GB=${DISK_GB}
 SSH_PORT=${SSH_PORT}
 WEB_PORT=${WEB_PORT}
+WG_PORT=${WG_PORT}
 VM_USER=${VM_USER}
 VM_GROUPS=${VM_GROUPS}
 CONF
@@ -142,6 +143,8 @@ host_prechecks() {
 # Starts QEMU in the background. $1: QEMU -name; the rest: extra arguments.
 launch_qemu() {
     local qemu_name="$1"; shift
+    local fwd="hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:${WEB_PORT}-:443"
+    [[ -n "${WG_PORT:-}" ]] && fwd+=",hostfwd=udp:127.0.0.1:${WG_PORT}-:51820"
     local cmd=(
         qemu-system-x86_64
         -name     "${qemu_name}"
@@ -153,7 +156,7 @@ launch_qemu() {
         -smbios   "type=1,serial=ds=nocloud"
         # Bind to 127.0.0.1: an empty host address binds 0.0.0.0 on some QEMU
         # builds, exposing guest SSH and Open WebUI to the network.
-        -netdev   "user,id=net0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:${WEB_PORT}-:443"
+        -netdev   "user,id=net0,${fwd}"
         -device   "virtio-net-pci,netdev=net0"
         -display  none
         -serial   "file:${CONSOLE_LOG}"

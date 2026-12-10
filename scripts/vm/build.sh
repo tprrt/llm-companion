@@ -174,6 +174,10 @@ vm_build() {
     if ! [[ "${RAM_GB}" =~ ^[0-9]+$ ]] || [[ "${RAM_GB}" -lt 1 ]]; then
         die "--ram must be an integer ≥ 1 (GB). Got: ${RAM_GB}"
     fi
+    if [[ -n "${WG_PORT}" ]] && { ! [[ "${WG_PORT}" =~ ^[0-9]{1,5}$ ]] \
+            || (( 10#${WG_PORT} < 1 || 10#${WG_PORT} > 65535 )); }; then
+        die "--wg-port must be a port number, 1-65535. Got: ${WG_PORT}"
+    fi
     setup_vm_paths
 
     if [[ -f "${GOLDEN_IMAGE}" ]]; then

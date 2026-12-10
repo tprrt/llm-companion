@@ -44,6 +44,7 @@
 #   --disk GB           Overlay disk size in GB                (default: 40)
 #   --ssh-port PORT     Host port → guest:22                   (default: 2222)
 #   --web-port PORT     Host port → guest:443                  (default: 8080)
+#   --wg-port PORT      Host UDP port → guest:51820, WireGuard (default: none)
 #   --image PATH        Cloud Base qcow2 image (auto-downloaded if absent)
 #
 # Typical workflow:
@@ -89,6 +90,7 @@ CPUS=4
 DISK_GB=40
 SSH_PORT=2222
 WEB_PORT=8080
+WG_PORT=""
 VM_IMAGE=""
 # Remote options:
 REMOTE_HOST=""
@@ -124,6 +126,7 @@ while [[ $# -gt 0 ]]; do
         --disk)     DISK_GB="$2";  BUILD_ONLY_OPTS_USED+=(--disk);     shift 2 ;;
         --ssh-port) SSH_PORT="$2"; BUILD_ONLY_OPTS_USED+=(--ssh-port); shift 2 ;;
         --web-port) WEB_PORT="$2"; BUILD_ONLY_OPTS_USED+=(--web-port); shift 2 ;;
+        --wg-port)  WG_PORT="$2";  BUILD_ONLY_OPTS_USED+=(--wg-port);  shift 2 ;;
         --image)    VM_IMAGE="$2"; BUILD_ONLY_OPTS_USED+=(--image);    shift 2 ;;
         --help|-h)  usage; exit 0 ;;
         *) echo "Unknown option: $1"; exit 1 ;;

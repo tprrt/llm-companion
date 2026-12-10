@@ -436,7 +436,7 @@ After a code change, rebuild the golden image:
    ./scripts/vm.sh start --name fedora-gpu
 
 Build-only options (``--distro``, ``--ram``, ``--cpus``, ``--disk``, ``--ssh-port``,
-``--web-port``, ``--image``) are only valid for ``build``; other subcommands load
+``--web-port``, ``--wg-port``, ``--image``) are only valid for ``build``; other subcommands load
 those settings from ``<name>.conf``.
 
 Systemd user service
@@ -567,6 +567,7 @@ These options are only valid for ``build``. Other subcommands read the values fr
    ./scripts/vm.sh build --disk 60              # 60 GB overlay disk
    ./scripts/vm.sh build --ssh-port 2222        # host SSH port  (default: 2222)
    ./scripts/vm.sh build --web-port 8080        # host web port  (default: 8080)
+   ./scripts/vm.sh build --wg-port 51820        # host UDP port to the VM's WireGuard (default: none)
    ./scripts/vm.sh build --image /path/to/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
 
 A downloaded image is checked before use: Fedora's against its signed

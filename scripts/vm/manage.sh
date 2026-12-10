@@ -27,6 +27,7 @@ remote_vm() {
         fwd_cmd+=" --distro ${DISTRO}"
         fwd_cmd+=" --ram ${RAM_GB} --cpus ${CPUS} --disk ${DISK_GB}"
         fwd_cmd+=" --ssh-port ${SSH_PORT} --web-port ${WEB_PORT}"
+        [[ -n "${WG_PORT}" ]] && fwd_cmd+=" --wg-port ${WG_PORT}"
         [[ -n "${VM_IMAGE}" ]] && fwd_cmd+=" --image ${VM_IMAGE}"
     fi
     # shellcheck disable=SC2029,SC2086
