@@ -50,8 +50,19 @@
 			header_up X-Real-IP {client_ip}
 			# Replace the client's key with the one Ollama's pod accepts.
 			header_up Authorization "Bearer {$OLLAMA_BACKEND_KEY}"
-			# With several Ollama hosts, try another when one does not answer.
+			# With several Ollama hosts: the one with the fewest requests in
+			# progress, as a generation can last minutes; another one when it
+			# does not answer. Every model used through this route must be on
+			# every host: Caddy does not read the model from the request.
+			lb_policy least_conn
 			lb_try_duration 5s
+			# Leave a host out while it fails this check.
+			health_uri /api/version
+			health_interval 15s
+			health_timeout 5s
+			health_headers {
+				Authorization "Bearer {$OLLAMA_BACKEND_KEY}"
+			}
 			# HTTPS, with the CAs the stack trusts.
 			transport http {
 				tls_trust_pool file /etc/caddy/ca.pem

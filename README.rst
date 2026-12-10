@@ -1126,9 +1126,11 @@ hosts that use them. Later runs may use ``--limit``.
   Open WebUI lists the models of every Ollama host and sends each request
   to one that has the model, picked at random; its embeddings go to the
   first Ollama host.
-- Caddy's ``/ollama/`` route sends each API request to any Ollama host, and
-  to another when one does not answer. It does not read the model from the
-  request: pull the models API clients use on every Ollama host.
+- Caddy's ``/ollama/`` route sends each API request to the Ollama host with
+  the fewest requests in progress, and leaves out a host that fails its
+  health check (``/api/version``, every 15 s) until it passes again. It does
+  not read the model from the request: pull the models API clients use on
+  every Ollama host.
 - ``llm_ollama_models`` places models: with ``llm_pull_models: true``, each
   host pulls its list, plus the embedding and task models; an empty list
   pulls the best fitting model per use case. Models are never removed: run
