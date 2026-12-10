@@ -8,11 +8,11 @@
 # Rendered from kube/ollama.yml.j2 for ollama_build_target={{ ollama_build_target }}.
 # Edit the template, not this file: the next playbook run overwrites it.
 #
-# The stack reaches Ollama on port {{ llm_ollama_port }}, from this host or, on a
-# host of the llm_ollama group, through WireGuard. Caddy accepts a request
-# that carries the key of a host that runs the stack and passes it to Ollama
-# on the pod's localhost:11434. The firewall drops that port from other
-# hosts, or outside the tunnel.
+# The stack reaches Ollama over HTTPS on port {{ llm_ollama_port }}, from this host
+# or, on a host of the llm_ollama group, through WireGuard. Caddy accepts a
+# request that carries the key of a host that runs the stack and passes it
+# to Ollama on the pod's localhost:11434, in plain HTTP: Ollama cannot serve
+# TLS. The firewall drops that port from other hosts, or outside the tunnel.
 #
 # Ollama variants (ollama_build_target):
 #   cpu   localhost/ollama-cpu image, 16k default context, no capabilities.
@@ -118,6 +118,9 @@ spec:
         - name: caddyfile
           mountPath: /etc/caddy/
           readOnly: true
+        - name: tls
+          mountPath: /certs
+          readOnly: true
         - name: ollama-caddy-data
           mountPath: /data
         - name: ollama-caddy-config
@@ -133,6 +136,14 @@ spec:
         items:
           - key: Caddyfile
             path: Caddyfile
+    - name: tls
+      secret:
+        secretName: llm-ollama-secrets
+        items:
+          - key: tls.crt
+            path: tls.crt
+          - key: tls.key
+            path: tls.key
     # Named apart from the stack's: Podman makes an emptyDir a named volume,
     # shared by every pod that uses the name.
     - name: ollama-caddy-data

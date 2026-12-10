@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+# Caddy in the llm-terminal pod (kube/stack.yml.j2): HTTPS in front of Open
+# Terminal, which listens on the pod's localhost:8001 and cannot serve TLS.
+{
+	admin off
+	auto_https off
+}
+
+:8000 {
+	tls /certs/tls.crt /certs/tls.key {
+		protocols tls1.3
+	}
+	reverse_proxy localhost:8001
+}

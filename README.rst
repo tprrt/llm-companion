@@ -34,22 +34,27 @@ Stack architecture
      ├─ /ollama/api/*, /ollama/v1/*   Ollama keys   → host :11435, Ollama's key
      ├─ /searxng/*                    SearXNG keys  → searxng :8888
      └─ everything else               own login     → open-webui :3000
-                                      (through anubis :8923, see `Anubis`_)
+                                      (through anubis :8923, plain HTTP,
+                                      see `Anubis`_)
 
    open-webui :3000
      ├─ chats, task model, embeddings  → host :11435, Ollama's key
      ├─ web search                     → searxng :8888
      ├─ document text extraction       → tika :9998
-     ├─ document vectors               → pgvector :5432 (PostgreSQL)
+     ├─ document vectors               → pgvector :5432 (PostgreSQL, TLS)
      └─ agent shell, once connected    → host :8000
 
    llm-terminal Pod: its own network namespace
-   open-terminal :8000, published on the host for Open WebUI only
+   caddy :8000, published on the host for Open WebUI only
+     └─ everything                     → open-terminal :8001, plain HTTP
 
    llm-ollama Pod: its own network namespace, on this host or on Ollama
    hosts (see `Ollama on other hosts`_)
    caddy :11435, published on the host for the stack only
-     └─ requests with Ollama's key     → ollama :11434
+     └─ requests with Ollama's key     → ollama :11434, plain HTTP
+
+   Every arrow is HTTPS unless marked otherwise (see `TLS between the
+   services`_).
 
 - Caddy publishes the only port other hosts reach; the other services are
   reachable only inside the pod
@@ -79,9 +84,10 @@ Stack architecture
   Sign-ups are off, so no one else can claim the instance; the admin adds
   other accounts
 - Open Terminal is used only once an admin connects it in Open WebUI
-  (Admin → Connections), at ``http://host.containers.internal:8000`` with
+  (Admin → Connections), at ``https://host.containers.internal:8000`` with
   the key from ``~/.config/ollama/open-terminal-api-key.env``. A connection
-  made earlier to ``http://localhost:8000`` is moved there when the pod
+  made earlier to ``http://localhost:8000`` or
+  ``http://host.containers.internal:8000`` is moved there when the pod
   starts
 
 .. warning::
@@ -90,6 +96,32 @@ Stack architecture
    `Public access`_) or ``llm_tls_hostnames`` (see `Local CA names`_) is set,
    the certificate covers only ``localhost``, so the stack is usable only
    from the host itself or through an SSH tunnel.
+
+TLS between the services
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The services also talk to each other over TLS 1.3 (TLS 1.2 or 1.3 for Open
+WebUI: uvicorn has no setting for the minimum version), and every client
+checks the certificate:
+
+- Each host that runs the stack or Ollama has its own CA, in
+  ``~/.config/ollama/tls/``. Its key stays on the host and in its
+  backups. Name
+  constraints limit it to ``localhost``, ``host.containers.internal``,
+  ``127.0.0.1`` and the host's tunnel address, so it cannot sign for any
+  other name, although Open WebUI trusts it next to the system's CAs
+- The playbook issues the certificates from it: ``stack.crt`` for Open
+  WebUI, SearXNG, Tika and PostgreSQL (``localhost``), ``terminal.crt`` for
+  Open Terminal's Caddy and ``ollama.crt`` for Ollama's. Each lasts 397
+  days, and the playbook issues it again in its last 30 days;
+  ``check-services.sh`` fails from then on
+- The stack trusts the CAs in ``~/.config/ollama/tls/trusted-ca.pem``: its
+  host's, and those of the Ollama hosts
+- PostgreSQL accepts TCP connections only over TLS, and Open WebUI checks
+  its name (``sslmode=verify-full``)
+
+Three links stay plain HTTP, on a pod's localhost: Ollama, Anubis and Open
+Terminal cannot serve TLS, so Caddy, in the same pod, serves it for them.
 
 ----
 
@@ -124,7 +156,8 @@ Directory layout
    ├── caddy/
    │   ├── Caddyfile                 # The stack's Caddy config, embedded in the rendered manifest
    │   ├── public.caddy              # Its public site, added when llm_public_hostname is set
-   │   └── ollama.caddy              # Caddy in the llm-ollama pod: Ollama's key check
+   │   ├── ollama.caddy              # Caddy in the llm-ollama pod: HTTPS and Ollama's key
+   │   └── terminal.caddy            # Caddy in the llm-terminal pod: HTTPS for Open Terminal
    │
    ├── modelfiles/                   # Manual alternatives to scripts/pull-models.sh
    │   ├── Modelfile.flint-40b
@@ -1129,7 +1162,8 @@ deduplicates and prunes them. Each snapshot holds:
 - the pgvector volume (document vectors)
 - the Caddy volume (its local CA, which clients may trust)
 - ``~/.config/ollama`` (keys and passwords: the pgvector volume can only be
-  opened with the password it was created with)
+  opened with the password it was created with; the TLS CA and
+  certificates)
 
 Models are not backed up: pull them again with ``pull-models.sh``. Nor is
 Open Terminal's home, the agents' scratch space.
@@ -1371,7 +1405,11 @@ first created; change it in Open WebUI instead.
 With Ollama hosts, delete ``ollama-backend-key.env`` and run the playbook
 on the stack's host and the Ollama hosts together.
 
-To replace a WireGuard key, delete ``/etc/wireguard/llm-companion.key`` and
+To replace a host's CA and every certificate it signed, delete
+``~/.config/ollama/tls/ca.names`` and run the playbook on the host and, if
+it runs Ollama for other hosts, on them as well. To reissue one
+certificate, delete its ``.san`` file. To replace a WireGuard
+key, delete ``/etc/wireguard/llm-companion.key`` and
 ``llm-companion.pub`` on the host and run the playbook on it and its peers.
 
 The restic password protects every snapshot. To change it, add a key with
@@ -1419,7 +1457,8 @@ Useful commands
    podman logs llm-companion-searxng
 
    # Test SearXNG directly (from inside the pod network)
-   podman exec llm-companion-searxng wget -qO- 'http://localhost:8888/search?q=test&format=json' | head -c 200
+   podman exec llm-companion-searxng wget -qO- --ca-certificate=/etc/llm-companion/ca-bundle.pem \
+       'https://localhost:8888/search?q=test&format=json' | head -c 200
 
    # Test SearXNG via Caddy proxy (SearXNG Bearer token required)
    SKEY=$(grep SEARXNG_API_KEY ~/.config/ollama/searxng-api-key.env | cut -d= -f2-)
@@ -1449,7 +1488,8 @@ Check that SearXNG is running and responding:
 .. code-block:: bash
 
    podman logs llm-companion-searxng
-   podman exec llm-companion-searxng wget -qO- 'http://localhost:8888/search?q=test&format=json' | head -c 200
+   podman exec llm-companion-searxng wget -qO- --ca-certificate=/etc/llm-companion/ca-bundle.pem \
+       'https://localhost:8888/search?q=test&format=json' | head -c 200
 
 If SearXNG has not started yet, wait for the readiness probe (10 s initial delay).
 If the JSON response is missing, confirm ``formats: [html, json]`` is present in

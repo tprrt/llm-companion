@@ -1,13 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
 # SPDX-License-Identifier: GPL-3.0-only
-# Caddy in the llm-ollama pod (kube/ollama.yml.j2): Ollama's key check.
-# Plain HTTP: the port is open only to this host, or through WireGuard.
+# Caddy in the llm-ollama pod (kube/ollama.yml.j2): HTTPS with the
+# certificate the llm_ollama role issues from this host's CA, which the
+# stack trusts; Ollama itself cannot serve TLS.
 {
 	admin off
 	auto_https off
 }
 
 :11435 {
+	tls /certs/tls.crt /certs/tls.key {
+		protocols tls1.3
+	}
+
 	# OLLAMA_KEYS: accepted keys as key1|key2|...; unset matches nothing.
 	@unauthorized not header_regexp Authorization "^Bearer ({$OLLAMA_KEYS:$^})$"
 	respond @unauthorized "Unauthorized" 401

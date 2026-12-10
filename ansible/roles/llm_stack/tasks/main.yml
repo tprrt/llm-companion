@@ -43,6 +43,62 @@
     quiet: true
   when: llm_public_hostname | length > 0
 
+# ── TLS between the stack's services ─────────────────────────────────────────
+# Certificates from this host's CA (common role): one for the services of
+# the llm-companion pod, reached on its localhost, one for Open Terminal's
+# Caddy, reached through the host.
+- name: Issue the certificate of the llm-companion pod
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: cert
+  vars:
+    common_cert_name: stack
+    common_cert_san: DNS:localhost,IP:127.0.0.1
+
+- name: Issue the certificate of Open Terminal's Caddy
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: cert
+  vars:
+    common_cert_name: terminal
+    common_cert_san: DNS:host.containers.internal
+
+- name: Read the certificates and their keys
+  ansible.builtin.slurp:
+    src: "{{ ansible_facts['user_dir'] }}/.config/ollama/tls/{{ item }}"
+  loop: [stack.crt, stack.key, terminal.crt, terminal.key]
+  register: llm_stack_tls
+  no_log: true # secret material — never let this reach -v output or logs
+
+# This host's CA and those of the Ollama hosts, also when --limit leaves
+# them out of the play. check-services.sh reads the file. Two tasks: in one
+# loop, an item delegated to this host makes the next ones use its Python.
+- name: Read this host's CA
+  ansible.builtin.slurp:
+    src: "{{ ansible_facts['user_dir'] }}/.config/ollama/tls/ca.crt"
+  register: llm_stack_ca
+
+- name: Read the CAs of the Ollama hosts
+  ansible.builtin.slurp:
+    src: ~/.config/ollama/tls/ca.crt
+  delegate_to: "{{ item }}"
+  loop: "{{ llm_ollama_hosts if llm_ollama_remote | bool else [] }}"
+  register: llm_stack_ollama_cas
+
+- name: Bundle the CAs the stack trusts
+  ansible.builtin.set_fact:
+    llm_stack_ca_pem: >-
+      {{ ([llm_stack_ca.content] + (llm_stack_ollama_cas.results | default([]) | map(attribute='content') | list))
+         | map('b64decode') | join('') }}
+    llm_stack_tls_pem: "{{ llm_stack_tls.results | map(attribute='content') | map('b64decode') | list }}"
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Write the bundle for the health check
+  ansible.builtin.copy:
+    content: "{{ llm_stack_ca_pem }}"
+    dest: "{{ ansible_facts['user_dir'] }}/.config/ollama/tls/trusted-ca.pem"
+    mode: "0644"
+
 # Rendered on the control node for ollama_build_target, always as stack.yml
 # so the Quadlet unit stays the same.
 - name: Render stack manifest to ~/.config/containers/systemd/

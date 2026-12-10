@@ -16,7 +16,8 @@
 #   on this host → healthy / unhealthy
 #
 # Ollama, at each URL in ~/.config/ollama/ollama-urls (this host, or the
-# Ollama hosts through WireGuard): GET /api/tags with its key → HTTP 200.
+# Ollama hosts through WireGuard): GET /api/tags over HTTPS, checked with
+# the CAs in ~/.config/ollama/tls/trusted-ca.pem, with its key → HTTP 200.
 #
 # Via Caddy (HTTPS on :8080, which the host reaches directly):
 #   Open WebUI    localhost:8080   GET /health         → HTTP 200
@@ -65,16 +66,19 @@ pod_health_check() {
     fi
 }
 
+# http_check NAME URL [BEARER [CAFILE]]: CAFILE verifies the certificate,
+# instead of TLS_OPTS.
 http_check() {
-    local name="$1" url="$2" bearer="${3:-}"
+    local name="$1" url="$2" bearer="${3:-}" tls=("${TLS_OPTS[@]}")
     local code
+    [[ -n "${4:-}" ]] && tls=(--cacert "$4")
     # Bearer token (if any) is fed to curl via -K - (config from stdin) rather
     # than -H on the command line, so it never appears in `ps`/`/proc/*/cmdline`.
     if [[ -n "${bearer}" ]]; then
         code=$(printf 'header = "Authorization: Bearer %s"\n' "${bearer}" \
-            | curl "${TLS_OPTS[@]}" --connect-timeout 5 -s -o /dev/null -w "%{http_code}" -K - "$url" 2>/dev/null || true)
+            | curl "${tls[@]}" --connect-timeout 5 -s -o /dev/null -w "%{http_code}" -K - "$url" 2>/dev/null || true)
     else
-        code=$(curl "${TLS_OPTS[@]}" --connect-timeout 5 -s -o /dev/null -w "%{http_code}" "$url" 2>/dev/null || true)
+        code=$(curl "${tls[@]}" --connect-timeout 5 -s -o /dev/null -w "%{http_code}" "$url" 2>/dev/null || true)
     fi
     if [[ "$code" == "200" ]]; then
         printf '%b[OK]%b    %s\n' "${GREEN}" "${NC}" "${name} — HTTP ${code}"
@@ -94,6 +98,7 @@ pod_health_check "llm-companion-searxng"       "SearXNG"        || rc=1
 pod_health_check "llm-companion-tika"          "Tika"           || rc=1
 pod_health_check "llm-companion-pgvector"      "PostgreSQL"     || rc=1
 pod_health_check "llm-companion-caddy"         "Caddy"          || rc=1
+pod_health_check "llm-terminal-caddy"          "Open Terminal's Caddy" || rc=1
 if podman container exists llm-companion-anubis; then
     pod_health_check "llm-companion-anubis"    "Anubis"         || rc=1
 fi
@@ -114,7 +119,37 @@ if [[ -z "${OLLAMA_URLS}" ]]; then
     rc=1
 fi
 for url in ${OLLAMA_URLS}; do
-    http_check "Ollama     (${url})" "${url}/api/tags" "${OLLAMA_BACKEND_KEY}" || rc=1
+    http_check "Ollama     (${url})" "${url}/api/tags" "${OLLAMA_BACKEND_KEY}" \
+        "$HOME/.config/ollama/tls/trusted-ca.pem" || rc=1
 done
+
+# The playbook reissues a certificate 30 days before it expires: one that
+# close means it has not run since.
+printf '%b── Certificates (expire in more than 30 days) ──────%b
+' "${CYAN}" "${NC}"
+cert_check() {
+    local name="$1" pem="$2"
+    if [[ -z "${pem}" ]]; then
+        printf '%b[FAIL]%b  %s\n' "${RED}" "${NC}" "${name} — no certificate"
+        return 1
+    fi
+    if printf '%s\n' "${pem}" | openssl x509 -noout -checkend 2592000 >/dev/null; then
+        printf '%b[OK]%b    %s\n' "${GREEN}" "${NC}" "${name} — $(printf '%s\n' "${pem}" | openssl x509 -noout -enddate)"
+    else
+        printf '%b[FAIL]%b  %s\n' "${RED}" "${NC}" "${name} — $(printf '%s\n' "${pem}" | openssl x509 -noout -enddate): re-run the playbook"
+        return 1
+    fi
+}
+for f in "$HOME"/.config/ollama/tls/*.crt; do
+    [[ -e "$f" ]] && { cert_check "$(basename "$f")" "$(cat "$f")" || rc=1; }
+done
+# The ones the Ollama hosts serve.
+if [[ "${OLLAMA_URLS}" != *localhost* ]]; then
+    for url in ${OLLAMA_URLS}; do
+        hostport="${url#https://}"
+        cert_check "Ollama (${hostport})" "$(openssl s_client -connect "${hostport}" </dev/null 2>/dev/null \
+            | openssl x509 2>/dev/null)" || rc=1
+    done
+fi
 
 exit "$rc"

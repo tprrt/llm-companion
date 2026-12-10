@@ -7,9 +7,9 @@
 # it; direct connections from other hosts are dropped.
 llm_web_port: 8080
 
-# Open Terminal's port on the host. Open WebUI reaches it there, as
-# http://host.containers.internal:<port>; the firewall drops it from other
-# hosts.
+# The port of Open Terminal's Caddy on the host. Open WebUI reaches it
+# there, as https://host.containers.internal:<port>; the firewall drops it
+# from other hosts.
 llm_terminal_port: 8000
 
 # Networks allowed to reach port 443, as IP addresses or CIDR blocks, e.g.
@@ -128,8 +128,8 @@ llm_chat_thinking: "{{ 'cpu' not in llm_ollama_targets }}"
 ollama_image_tag: "ollama-{{ ollama_build_target }}:latest"
 
 # ── Ollama ───────────────────────────────────────────────────────────────────
-# Ollama runs in its own pod, llm-ollama, behind Caddy, which accepts only
-# requests that carry the key of a host that runs the stack
+# Ollama runs in its own pod, llm-ollama, behind Caddy, which serves HTTPS
+# and accepts only requests that carry the key of a host that runs the stack
 # (~/.config/ollama/ollama-backend-key.env). The stack reaches it on
 # llm_ollama_port: on its own host, where the firewall drops that port from
 # other hosts, or on the hosts of the llm_ollama inventory group, through a
@@ -162,9 +162,9 @@ llm_ollama_fronts: "{{ groups['all'] | difference(llm_ollama_hosts) }}"
 llm_ollama_urls: >-
   {{ (llm_ollama_hosts | map('extract', hostvars, 'llm_wg_address') | list
       if llm_ollama_remote | bool else ['host.containers.internal'])
-     | map('regex_replace', '^', 'http://') | map('regex_replace', '$', ':' ~ llm_ollama_port) | list }}
+     | map('regex_replace', '^', 'https://') | map('regex_replace', '$', ':' ~ llm_ollama_port) | list }}
 llm_ollama_host_urls: >-
-  {{ llm_ollama_urls if llm_ollama_remote | bool else ['http://localhost:' ~ llm_ollama_port] }}
+  {{ llm_ollama_urls if llm_ollama_remote | bool else ['https://localhost:' ~ llm_ollama_port] }}
 llm_ollama_targets: >-
   {{ (llm_ollama_hosts if llm_ollama_remote | bool else [inventory_hostname])
      | map('extract', hostvars, 'ollama_build_target') | list }}

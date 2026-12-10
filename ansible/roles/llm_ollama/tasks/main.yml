@@ -35,6 +35,26 @@
          | join('|') }}
   no_log: true # secret material — never let this reach -v output or logs
 
+# For the name the stack reaches Ollama by: this host's tunnel address, or
+# host.containers.internal from the stack's containers and localhost from
+# this host.
+- name: Issue the certificate of Ollama's Caddy
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: cert
+  vars:
+    common_cert_name: ollama
+    common_cert_san: >-
+      {{ 'IP:' ~ llm_wg_address if llm_ollama_host | bool
+         else 'DNS:host.containers.internal,DNS:localhost' }}
+
+- name: Read the certificate and its key
+  ansible.builtin.slurp:
+    src: "{{ ansible_facts['user_dir'] }}/.config/ollama/tls/{{ item }}"
+  loop: [ollama.crt, ollama.key]
+  register: llm_ollama_tls
+  no_log: true # secret material — never let this reach -v output or logs
+
 - name: Render the Ollama pod manifest to ~/.config/containers/systemd/
   ansible.builtin.template:
     src: "{{ llm_repo_dir }}/kube/ollama.yml.j2"

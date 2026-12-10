@@ -8,6 +8,24 @@
 	auto_https disable_redirects
 }
 
+# Open WebUI's route: to Open WebUI over HTTPS, or, when LLM_WEBUI_VIA is
+# "anubis", to Anubis on the pod's localhost, which cannot serve TLS and
+# forwards to Open WebUI over HTTPS.
+(webui_direct) {
+	reverse_proxy https://localhost:3000 {
+		header_up X-Real-IP {client_ip}
+		transport http {
+			tls_trust_pool file /etc/caddy/ca.pem
+		}
+	}
+}
+
+(webui_anubis) {
+	reverse_proxy localhost:8923 {
+		header_up X-Real-IP {client_ip}
+	}
+}
+
 # Routes shared by the site below and the public site (public.caddy).
 (routes) {
 	# ── Ollama API — Bearer token protected ────────────────────────────
@@ -34,6 +52,10 @@
 			header_up Authorization "Bearer {$OLLAMA_BACKEND_KEY}"
 			# With several Ollama hosts, try another when one does not answer.
 			lb_try_duration 5s
+			# HTTPS, with the CAs the stack trusts.
+			transport http {
+				tls_trust_pool file /etc/caddy/ca.pem
+			}
 		}
 	}
 
@@ -50,20 +72,19 @@
 		respond @unauthorized "Unauthorized" 401
 
 		uri strip_prefix /searxng
-		reverse_proxy localhost:8888 {
+		reverse_proxy https://localhost:8888 {
 			header_up X-Real-IP {client_ip}
 			header_up -Authorization
+			transport http {
+				tls_trust_pool file /etc/caddy/ca.pem
+			}
 		}
 	}
 
 	# ── Open WebUI — no extra auth (has its own account system) ────────
 	# Open WebUI runs on port 3000 (not 8080) to avoid conflicting with Caddy.
-	# Unless llm_anubis is false, LLM_WEBUI_UPSTREAM points to Anubis, which
-	# forwards to Open WebUI.
 	handle {
-		reverse_proxy {$LLM_WEBUI_UPSTREAM:localhost:3000} {
-			header_up X-Real-IP {client_ip}
-		}
+		import webui_{$LLM_WEBUI_VIA:direct}
 	}
 
 	# ── Logging ────────────────────────────────────────────────────────

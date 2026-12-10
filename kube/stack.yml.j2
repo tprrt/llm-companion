@@ -10,10 +10,12 @@
 # Contains (in order):
 #   1. PersistentVolumeClaims (open-webui-data, open-terminal-data,
 #      caddy-data, pgvector-data)
-#   2. ConfigMap with the Caddyfile (from caddy/Caddyfile) and SearXNG settings
+#   2. ConfigMap with the Caddyfile (caddy/Caddyfile), the CAs the stack
+#      trusts, and the SearXNG, Tika and PostgreSQL settings
 #   3. Pod llm-companion with six containers: open-webui, searxng, tika,
 #      pgvector, anubis (unless llm_anubis is false), caddy
-#   4. Pod llm-terminal with open-terminal
+#   4. ConfigMap with Open Terminal's Caddyfile
+#   5. Pod llm-terminal with open-terminal and caddy
 #
 # Ollama runs in the llm-ollama pod (kube/ollama.yml.j2), on this host or on
 # the hosts of the llm_ollama group.
@@ -24,9 +26,15 @@
 #     - Open WebUI listens on localhost:3000  (not 8080 — Caddy owns :8080)
 #     - Caddy listens on localhost:8080, published on the host, reached
 #       through port 443 (firewall role).
-#   Open Terminal has its own namespace; its port is published on the host
-#   for Open WebUI only (see the llm-terminal pod). Open WebUI and Caddy
-#   reach Ollama at {{ llm_ollama_urls | join(', ') }}, with its key.
+#   Open Terminal has its own namespace; its Caddy's port is published on
+#   the host for Open WebUI only (see the llm-terminal pod). Open WebUI and
+#   Caddy reach Ollama at {{ llm_ollama_urls | join(', ') }}, with its key.
+#
+# TLS:
+#   Every link is HTTPS, or TLS for PostgreSQL, with certificates from this
+#   host's CA (common and llm_stack roles); clients check them against
+#   ca.pem. Two links stay plain, on a pod's localhost: Caddy to Anubis and
+#   Open Terminal's Caddy to Open Terminal, which cannot serve TLS.
 #
 # PVC behaviour:
 #   podman play kube  → creates named Podman volumes (stored in ~/.local/share/
@@ -115,11 +123,31 @@ data:
 {% endif %}
 
   # PostgreSQL client authentication. The image's initdb trusts loopback
-  # connections, which every container of the pod shares: require the
-  # password over TCP, and trust only the socket, inside the container.
+  # connections, which every container of the pod shares: require TLS and
+  # the password over TCP, and trust only the socket, inside the container.
   pg_hba.conf: |
-    local all all trust
-    host  all all all scram-sha-256
+    local   all all     trust
+    hostssl all all all scram-sha-256
+
+  # The CAs the stack trusts: this host's and those of the Ollama hosts
+  # (llm_stack role).
+  ca.pem: |
+{{ llm_stack_ca_pem | default('') | indent(4, first=true) }}
+
+  # Tika serves HTTPS from a PKCS#12 keystore, which the tika container
+  # builds from its certificate at start.
+  tika-config.xml: |
+    <?xml version="1.0" encoding="UTF-8"?>
+    <properties>
+      <server>
+        <tlsConfig>
+          <active>true</active>
+          <keyStoreType>PKCS12</keyStoreType>
+          <keyStorePassword>tika-keystore</keyStorePassword>
+          <keyStoreFile>/tmp/tika.p12</keyStoreFile>
+        </tlsConfig>
+      </server>
+    </properties>
 
   searxng-settings.yml: |
     use_default_settings: true
@@ -165,9 +193,9 @@ spec:
   'rag.ollama.base_url': {'set': llm_ollama_urls[0]},
   'web.search.enable': {'set': true},
   'web.search.engine': {'set': 'searxng'},
-  'web.search.searxng_query_url': {'set': 'http://localhost:8888/search?q=<query>&format=json'},
+  'web.search.searxng_query_url': {'set': 'https://localhost:8888/search?q=<query>&format=json'},
   'rag.content_extraction_engine': {'set': 'tika'},
-  'rag.tika_server_url': {'set': 'http://localhost:9998'},
+  'rag.tika_server_url': {'set': 'https://localhost:9998'},
 } %}
   initContainers:
     # Runs before Open WebUI, with stdlib sqlite3 only: writes the stack-managed
@@ -181,6 +209,13 @@ spec:
         - -c
         - |
           import json, os, shutil, sqlite3, time
+
+          # The pod's CA bundle: the system's, plus the CAs the stack trusts.
+          with open('/ca-bundle/ca-bundle.pem', 'w') as out:
+              for src in ('/etc/ssl/certs/ca-certificates.crt', '/ca/ca.pem'):
+                  with open(src) as f:
+                      out.write(f.read().rstrip('\n') + '\n')
+
           db = '/app/backend/data/webui.db'
           if not os.path.exists(db):
               print('No DB — fresh start, nothing to do')
@@ -227,8 +262,9 @@ spec:
                   c.commit()
                   print('Stack-managed settings updated: ' + (', '.join(changed) if changed else 'none, all current'))
 
-                  # Open Terminal left the pod: localhost:8000 no longer reaches it.
-                  old_urls = ('http://localhost:8000', 'http://127.0.0.1:8000')
+                  # Open Terminal left the pod, then moved behind HTTPS.
+                  old_urls = ('http://localhost:8000', 'http://127.0.0.1:8000',
+                              os.environ['LLM_TERMINAL_URL'].replace('https://', 'http://', 1))
                   for key in ('machines.connections', 'terminal_server.connections'):
                       row = c.execute('SELECT value FROM config WHERE key = ?', (key,)).fetchone()
                       conns = json.loads(row[0]) if row else None
@@ -259,7 +295,7 @@ spec:
               name: llm-companion-secrets
               key: ollama-backend-key
         - name: LLM_TERMINAL_URL
-          value: "http://host.containers.internal:{{ llm_terminal_port }}"
+          value: "https://host.containers.internal:{{ llm_terminal_port }}"
       resources:
         requests:
           cpu: 50m
@@ -272,6 +308,11 @@ spec:
       volumeMounts:
         - name: open-webui-data
           mountPath: /app/backend/data
+        - name: ca
+          mountPath: /ca
+          readOnly: true
+        - name: ca-bundle
+          mountPath: /ca-bundle
 
   containers:
 
@@ -290,6 +331,17 @@ spec:
             secretKeyRef:
               name: llm-companion-secrets
               key: ollama-api-configs
+        # The bundle the init container writes: aiohttp reads SSL_CERT_FILE,
+        # requests REQUESTS_CA_BUNDLE.
+        - name: SSL_CERT_FILE
+          value: /etc/llm-companion/ca-bundle.pem
+        - name: REQUESTS_CA_BUNDLE
+          value: /etc/llm-companion/ca-bundle.pem
+        # HTTPS on port 3000 (uvicorn's options, from its environment).
+        - name: UVICORN_SSL_CERTFILE
+          value: /certs/tls.crt
+        - name: UVICORN_SSL_KEYFILE
+          value: /certs/tls.key
         - name: ANONYMIZED_TELEMETRY
           value: "false"
         # The admin account is created on first start from these, before any
@@ -374,17 +426,22 @@ spec:
             secretKeyRef:
               name: llm-companion-secrets
               key: webui-secret-key
+      # HTTPS, checked with SSL_CERT_FILE.
       livenessProbe:
-        httpGet:
-          path: /health
-          port: 3000
+        exec:
+          command:
+            - python3
+            - -c
+            - "import urllib.request; urllib.request.urlopen('https://localhost:3000/health', timeout=8)"
         initialDelaySeconds: 30
         periodSeconds: 30
         timeoutSeconds: 10
       readinessProbe:
-        httpGet:
-          path: /health
-          port: 3000
+        exec:
+          command:
+            - python3
+            - -c
+            - "import urllib.request; urllib.request.urlopen('https://localhost:3000/health', timeout=8)"
         initialDelaySeconds: 30
         periodSeconds: 10
         timeoutSeconds: 10
@@ -423,10 +480,16 @@ spec:
       volumeMounts:
         - name: open-webui-data
           mountPath: /app/backend/data
+        - name: ca-bundle
+          mountPath: /etc/llm-companion
+          readOnly: true
+        - name: stack-tls
+          mountPath: /certs
+          readOnly: true
 
     # ── SearXNG ──────────────────────────────────────────────────────────────
     # Internal-only metasearch engine used by Open WebUI for web search.
-    # Not exposed outside the pod — reachable only on localhost:8888.
+    # Not exposed outside the pod — reachable only on localhost:8888, HTTPS.
     - name: searxng # NOSONAR — storage limits inapplicable to podman play kube
       image: docker.io/searxng/searxng:2026.10.7-6671d89be@sha256:cc026dbee25b864d7f9731957cd5ef36ba2e2d61abd2996d57f1b863483e7409
       env:
@@ -438,6 +501,11 @@ spec:
           value: "false"
         - name: INSTANCE_NAME
           value: "llm-companion"
+        # HTTPS (granian's options, from its environment).
+        - name: GRANIAN_SSL_CERTIFICATE
+          value: /certs/tls.crt
+        - name: GRANIAN_SSL_KEYFILE
+          value: /certs/tls.key
         # Overrides server.secret_key (signs SearXNG's cookies and URLs).
         - name: SEARXNG_SECRET
           valueFrom:
@@ -450,7 +518,8 @@ spec:
             - wget
             - -qO
             - /dev/null
-            - http://localhost:8888/
+            - --ca-certificate=/etc/llm-companion/ca-bundle.pem
+            - https://localhost:8888/
         initialDelaySeconds: 10
         periodSeconds: 30
         timeoutSeconds: 5
@@ -460,7 +529,8 @@ spec:
             - wget
             - -qO
             - /dev/null
-            - http://localhost:8888/
+            - --ca-certificate=/etc/llm-companion/ca-bundle.pem
+            - https://localhost:8888/
         initialDelaySeconds: 10
         periodSeconds: 10
         timeoutSeconds: 5
@@ -483,17 +553,36 @@ spec:
           readOnly: true
         - name: searxng-cache
           mountPath: /var/cache/searxng/
+        - name: ca-bundle
+          mountPath: /etc/llm-companion
+          readOnly: true
+        - name: stack-tls
+          mountPath: /certs
+          readOnly: true
 
     # ── Tika ─────────────────────────────────────────────────────────────────
     # Document text extraction for Open WebUI: one JVM (-noFork), 256 MB heap.
     # No curl, wget or nc in the image: probes read /proc/net/tcp (0x270E).
     - name: tika # NOSONAR — storage limits inapplicable to podman play kube
       image: docker.io/apache/tika:3.4.0.0@sha256:9f3e5bb9da4229a971a4839416b3204499f20668ee834fa741a6a7504bbea7bf
+      # The image's entrypoint, after building the keystore tika-config.xml
+      # names. Its password is required, not secret: the key is in /certs.
+      command:
+        - sh
+        - -c
+        - |
+          set -e
+          openssl pkcs12 -export -in /certs/tls.crt -inkey /certs/tls.key \
+            -out /tmp/tika.p12 -passout pass:tika-keystore
+          exec java -cp "/tika-server-standard-${TIKA_VERSION}.jar:/tika-extras/*" \
+            org.apache.tika.server.core.TikaServerCli -h 0.0.0.0 \
+            -c /etc/tika/tika-config.xml "$@"
+        - sh
       args:
         - -noFork
       env:
         - name: JAVA_TOOL_OPTIONS
-          value: "-Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+          value: "-Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Djdk.tls.server.protocols=TLSv1.3"
       livenessProbe:
         exec:
           command:
@@ -524,6 +613,13 @@ spec:
         capabilities:
           drop:
             - ALL
+      volumeMounts:
+        - name: tika-config
+          mountPath: /etc/tika
+          readOnly: true
+        - name: stack-tls
+          mountPath: /certs
+          readOnly: true
 
     # ── PostgreSQL + pgvector ────────────────────────────────────────────────
     # Open WebUI's document vector store (the slim image supports no other).
@@ -531,9 +627,24 @@ spec:
     # connections: one Open WebUI process is its only client.
     - name: pgvector # NOSONAR — storage limits inapplicable to podman play kube
       image: docker.io/pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+      # PostgreSQL refuses a key that others can read: the image's
+      # entrypoint, after copying the key with mode 0600.
+      command:
+        - sh
+        - -c
+        - install -m 0600 /certs/tls.key /tmp/server.key && exec docker-entrypoint.sh "$@"
+        - sh
       args:
         - -c
         - hba_file=/etc/postgresql/hba/pg_hba.conf
+        - -c
+        - ssl=on
+        - -c
+        - ssl_cert_file=/certs/tls.crt
+        - -c
+        - ssl_key_file=/tmp/server.key
+        - -c
+        - ssl_min_protocol_version=TLSv1.3
         - -c
         - shared_buffers=32MB
         - -c
@@ -600,6 +711,9 @@ spec:
         - name: pgvector-hba
           mountPath: /etc/postgresql/hba
           readOnly: true
+        - name: stack-tls
+          mountPath: /certs
+          readOnly: true
 {% if llm_anubis | bool %}
 
     # ── Anubis ───────────────────────────────────────────────────────────────
@@ -612,7 +726,10 @@ spec:
         - name: BIND
           value: ":8923"
         - name: TARGET
-          value: "http://localhost:3000"
+          value: "https://localhost:3000"
+        # Checks Open WebUI's certificate with the pod's CA bundle.
+        - name: SSL_CERT_FILE
+          value: /etc/llm-companion/ca-bundle.pem
         - name: COOKIE_SAME_SITE
           value: "Lax"
         # After a challenge, only redirect to the names clients use: on port
@@ -647,6 +764,10 @@ spec:
         capabilities:
           drop:
             - ALL
+      volumeMounts:
+        - name: ca-bundle
+          mountPath: /etc/llm-companion
+          readOnly: true
 {% endif %}
 
     # ── Caddy ────────────────────────────────────────────────────────────────
@@ -676,8 +797,8 @@ spec:
               key: ollama-backend-key
 {% if llm_anubis | bool %}
         # Open WebUI requests go through Anubis.
-        - name: LLM_WEBUI_UPSTREAM
-          value: "localhost:8923"
+        - name: LLM_WEBUI_VIA
+          value: "anubis"
 {% endif %}
 {% if llm_tls_hostnames %}
         # Names and IPs for Caddy's local CA certificates, besides localhost.
@@ -756,6 +877,30 @@ spec:
         items:
           - key: Caddyfile
             path: Caddyfile
+          - key: ca.pem
+            path: ca.pem
+    - name: ca
+      configMap:
+        name: llm-companion-config
+        items:
+          - key: ca.pem
+            path: ca.pem
+    - name: ca-bundle
+      emptyDir: {}
+    - name: tika-config
+      configMap:
+        name: llm-companion-config
+        items:
+          - key: tika-config.xml
+            path: tika-config.xml
+    - name: stack-tls
+      secret:
+        secretName: llm-companion-secrets
+        items:
+          - key: stack-tls.crt
+            path: tls.crt
+          - key: stack-tls.key
+            path: tls.key
     # ConfigMap volume: mounts settings.yml into the SearXNG container.
     - name: searxng-config
       configMap:
@@ -777,11 +922,24 @@ spec:
       emptyDir: {}
 
 ---
+# Open Terminal's Caddyfile (caddy/terminal.caddy). A ConfigMap of its own:
+# Podman mounts a ConfigMap as one volume, shared by every pod that mounts it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llm-terminal-config
+  labels:
+    app: llm-companion
+data:
+  Caddyfile: |
+{{ lookup('ansible.builtin.file', llm_repo_dir ~ '/caddy/terminal.caddy') | replace('\t', '  ') | indent(4, first=true) }}
+
+---
 # Open Terminal: the shell Open WebUI's agents run commands in. Its own pod,
 # so a command cannot reach Ollama, SearXNG, Tika or PostgreSQL on the main
 # pod's localhost. Open WebUI reaches it through the host, on
-# http://host.containers.internal:{{ llm_terminal_port }}; the firewall drops
-# that port from anywhere but the host itself.
+# https://host.containers.internal:{{ llm_terminal_port }}, served by Caddy;
+# the firewall drops that port from anywhere but the host itself.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -796,6 +954,13 @@ spec:
   containers:
     - name: open-terminal # NOSONAR — storage limits inapplicable to podman play kube
       image: ghcr.io/open-webui/open-terminal:0.18.6-slim@sha256:361100181cdf210442f4a3dcc27a97cb2e3bad41db4550b0272208b0cceabc98
+      # Only Caddy, on the pod's localhost, reaches it: it cannot serve TLS.
+      args:
+        - run
+        - --host
+        - 127.0.0.1
+        - --port
+        - "8001"
       env:
         - name: OPEN_TERMINAL_API_KEY
           valueFrom:
@@ -807,7 +972,7 @@ spec:
           command:
             - sh
             - -c
-            - "grep -q ':1F40 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"
+            - "grep -q ':1F41 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"
         initialDelaySeconds: 10
         periodSeconds: 30
         timeoutSeconds: 5
@@ -816,7 +981,7 @@ spec:
           command:
             - sh
             - -c
-            - "grep -q ':1F40 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"
+            - "grep -q ':1F41 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"
         initialDelaySeconds: 10
         periodSeconds: 10
         timeoutSeconds: 5
@@ -827,10 +992,6 @@ spec:
         limits:
           cpu: 1000m
           memory: 2Gi
-      ports:
-        - containerPort: 8000
-          hostPort: {{ llm_terminal_port }}
-          protocol: TCP
       # NOTE: Open Terminal uses gosu to switch from root to the "user" account
       # at startup. In rootless Podman with keep-id, the process starts as the
       # host user (UID 1000) which lacks the effective CAP_SETUID needed by gosu.
@@ -845,7 +1006,65 @@ spec:
         - name: open-terminal-data
           mountPath: /home/user
 
+    # HTTPS in front of Open Terminal, for Open WebUI.
+    - name: caddy # NOSONAR — Podman pod, not Kubernetes; S6864/S6870/S6873/S6892/S6897 are inapplicable
+      image: docker.io/library/caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41 # keep in sync with the llm-companion pod
+      ports:
+        - containerPort: 8000
+          hostPort: {{ llm_terminal_port }}
+          protocol: TCP
+      livenessProbe:
+        exec:
+          command:
+            - caddy
+            - validate
+            - --config
+            - /etc/caddy/Caddyfile
+        initialDelaySeconds: 5
+        periodSeconds: 30
+        timeoutSeconds: 10
+      readinessProbe:
+        tcpSocket:
+          port: 8000
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        timeoutSeconds: 5
+      resources:
+        requests:
+          cpu: 50m
+          memory: 32Mi
+        limits:
+          cpu: 500m
+          memory: 128Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: terminal-caddyfile
+          mountPath: /etc/caddy/
+          readOnly: true
+        - name: terminal-tls
+          mountPath: /certs
+          readOnly: true
+        - name: terminal-caddy-data
+          mountPath: /data
+        - name: terminal-caddy-config
+          mountPath: /config
+
   volumes:
     - name: open-terminal-data
       persistentVolumeClaim:
         claimName: llm-open-terminal-data
+    - name: terminal-caddyfile
+      configMap:
+        name: llm-terminal-config
+    - name: terminal-tls
+      secret:
+        secretName: llm-terminal-tls
+    - name: terminal-caddy-data
+      emptyDir: {}
+    - name: terminal-caddy-config
+      emptyDir: {}

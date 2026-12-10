@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Thomas Perrot <thomas.perrot@tupi.fr>
+# SPDX-License-Identifier: GPL-3.0-only
+---
+# Issues ~/.config/ollama/tls/<common_cert_name>.{crt,key} from this host's
+# CA for the subjectAltName common_cert_san (e.g. "IP:10.77.0.2"), and
+# issues it again when it expires within 30 days, when the names change or
+# when the CA was replaced.
+# Usage: include_role name=common tasks_from=cert, with both variables.
+- name: Check the certificate {{ common_cert_name }}
+  ansible.builtin.shell:
+    cmd: >-
+      set -e; cd {{ ansible_facts['user_dir'] }}/.config/ollama/tls;
+      openssl x509 -in {{ common_cert_name }}.crt -noout -checkend 2592000;
+      openssl verify -CAfile ca.crt {{ common_cert_name }}.crt;
+      test "$(cat {{ common_cert_name }}.san)" = {{ common_cert_san | quote }}
+  register: common_cert_check
+  changed_when: false
+  failed_when: false
+
+- name: Issue the certificate {{ common_cert_name }}
+  ansible.builtin.shell:
+    cmd: >-
+      set -e; cd {{ ansible_facts['user_dir'] }}/.config/ollama/tls; umask 077;
+      openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes
+      -subj "/CN=llm-companion {{ common_cert_name }}" -keyout {{ common_cert_name }}.key -out {{ common_cert_name }}.csr;
+      printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature\n'
+      {{ common_cert_san | quote }} > {{ common_cert_name }}.ext;
+      openssl x509 -req -in {{ common_cert_name }}.csr -CA ca.crt -CAkey ca.key -CAcreateserial
+      -days 397 -extfile {{ common_cert_name }}.ext -out {{ common_cert_name }}.crt;
+      printf '%s' {{ common_cert_san | quote }} > {{ common_cert_name }}.san;
+      rm {{ common_cert_name }}.csr {{ common_cert_name }}.ext
+  when: common_cert_check.rc != 0
+  changed_when: true

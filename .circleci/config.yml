@@ -110,7 +110,7 @@ jobs:
           # Snapshot the original, format in-place, diff against the snapshot.
           # Fix locally with: caddy fmt --overwrite caddy/Caddyfile
           command: |
-            for f in caddy/Caddyfile caddy/public.caddy caddy/ollama.caddy; do
+            for f in caddy/Caddyfile caddy/public.caddy caddy/ollama.caddy caddy/terminal.caddy; do
               cp "$f" /tmp/caddy.orig
               caddy fmt --overwrite "$f"
               if ! diff -u /tmp/caddy.orig "$f"; then
@@ -119,10 +119,25 @@ jobs:
               fi
             done
       - run:
-          name: Validate Caddyfile syntax
+          name: Create the CA bundle and certificate the Caddyfiles load
+          # The pods mount the CAs the stack trusts at /etc/caddy/ca.pem, and
+          # the certificates of Ollama's and Open Terminal's Caddy at /certs;
+          # validation loads the files.
           command: |
-            OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c \
-              OLLAMA_UPSTREAMS=http://host.containers.internal:11435 OLLAMA_BACKEND_KEY=sk-d \
+            apk add --no-cache openssl
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+              -subj /CN=ci -keyout /tmp/ca.key -out /etc/caddy/ca.pem
+            mkdir -p /certs
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+              -subj /CN=ci -addext subjectAltName=DNS:localhost \
+              -keyout /certs/tls.key -out /certs/tls.crt
+      - run:
+          name: Validate Caddyfile syntax
+          # With Anubis (LLM_WEBUI_VIA), as kube/stack.yml.j2 sets it unless
+          # llm_anubis is false; the steps below go to Open WebUI directly.
+          command: |
+            OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c LLM_WEBUI_VIA=anubis \
+              OLLAMA_UPSTREAMS=https://host.containers.internal:11435 OLLAMA_BACKEND_KEY=sk-d \
               caddy validate --config caddy/Caddyfile
       - run:
           name: Validate Caddyfile syntax with llm_tls_hostnames
@@ -130,7 +145,7 @@ jobs:
           # is set.
           command: |
             OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c \
-              OLLAMA_UPSTREAMS=http://host.containers.internal:11435 OLLAMA_BACKEND_KEY=sk-d \
+              OLLAMA_UPSTREAMS=https://host.containers.internal:11435 OLLAMA_BACKEND_KEY=sk-d \
               LLM_SITE_ADDRESS="localhost:8080, llm.lan:8080" \
               caddy validate --config caddy/Caddyfile
       - run:
@@ -139,7 +154,7 @@ jobs:
           # llm_ollama group.
           command: |
             OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c \
-              OLLAMA_UPSTREAMS="http://10.77.0.2:11435 http://10.77.0.3:11435" OLLAMA_BACKEND_KEY=sk-d \
+              OLLAMA_UPSTREAMS="https://10.77.0.2:11435 https://10.77.0.3:11435" OLLAMA_BACKEND_KEY=sk-d \
               caddy validate --config caddy/Caddyfile
       - run:
           name: Validate Caddyfile syntax with the public site
@@ -148,11 +163,13 @@ jobs:
           command: |
             cat caddy/Caddyfile caddy/public.caddy > /tmp/Caddyfile.public
             OLLAMA_KEYS='sk-a|sk-b' SEARXNG_KEYS=sk-c LLM_PUBLIC_HOSTNAME=llm.example.org \
-              OLLAMA_UPSTREAMS=http://host.containers.internal:11435 OLLAMA_BACKEND_KEY=sk-d \
+              OLLAMA_UPSTREAMS=https://host.containers.internal:11435 OLLAMA_BACKEND_KEY=sk-d \
               caddy validate --config /tmp/Caddyfile.public --adapter caddyfile
       - run:
-          name: Validate the Caddyfile of Ollama's pod
-          command: OLLAMA_KEYS='sk-a|sk-b' caddy validate --config caddy/ollama.caddy --adapter caddyfile
+          name: Validate the Caddyfiles of Ollama's and Open Terminal's pods
+          command: |
+            OLLAMA_KEYS='sk-a|sk-b' caddy validate --config caddy/ollama.caddy --adapter caddyfile
+            caddy validate --config caddy/terminal.caddy --adapter caddyfile
 
   # ---------------------------------------------------------------------------
   # ansible-lint — lint all Ansible playbooks and roles
@@ -202,7 +219,7 @@ jobs:
             done
             LLM_TLS_HOSTNAMES=llm.lan LLM_PUBLIC_HOSTNAME=llm.example.org ./scripts/render-stack.sh cpu /tmp/stack-tls.yml
             LLM_ANUBIS=false ./scripts/render-stack.sh cpu /tmp/stack-no-anubis.yml
-            LLM_OLLAMA_URLS=http://10.77.0.2:11435,http://10.77.0.3:11435 \
+            LLM_OLLAMA_URLS=https://10.77.0.2:11435,https://10.77.0.3:11435 \
               ./scripts/render-stack.sh cpu /tmp/stack-remote.yml
             for target in cpu rocm cuda; do
               LLM_OLLAMA_POD=true ./scripts/render-stack.sh "${target}" "/tmp/ollama-${target}.yml"

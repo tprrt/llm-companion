@@ -24,6 +24,41 @@
   when: not llm_ollama_host | bool
   no_log: true # secret material — never let this reach -v output or logs
 
+# Signs the certificates of this host's TLS services (tasks/cert.yml); its
+# key stays here. The hosts that reach them trust ca.crt. Name constraints
+# keep it from signing for any other name: Open WebUI trusts it next to the
+# system's CAs. Replaced, with every certificate it signed, when the names
+# change.
+- name: Create the TLS directory
+  ansible.builtin.file:
+    path: "{{ ansible_facts['user_dir'] }}/.config/ollama/tls"
+    state: directory
+    mode: "0700"
+
+- name: Create this host's CA
+  ansible.builtin.shell:
+    cmd: >-
+      set -e; cd {{ ansible_facts['user_dir'] }}/.config/ollama/tls;
+      test "$(cat ca.names 2>/dev/null)" = {{ common_ca_names | quote }} && exit 0;
+      umask 077;
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650
+      -subj "/CN=llm-companion CA {{ inventory_hostname }}"
+      -addext basicConstraints=critical,CA:TRUE,pathlen:0
+      -addext keyUsage=critical,keyCertSign,cRLSign
+      -addext {{ ('nameConstraints=critical,' ~ common_ca_names) | quote }}
+      -keyout ca.key -out ca.crt;
+      chmod 0644 ca.crt;
+      printf '%s' {{ common_ca_names | quote }} > ca.names;
+      echo created
+  vars:
+    common_ca_names: >-
+      {{ (['permitted;DNS:localhost', 'permitted;DNS:host.containers.internal',
+           'permitted;IP:127.0.0.1/255.255.255.255']
+          + (['permitted;IP:' ~ llm_wg_address ~ '/255.255.255.255'] if llm_wg_address is defined else []))
+         | join(',') }}
+  register: common_ca
+  changed_when: "'created' in common_ca.stdout"
+
 - name: Check if loginctl linger is enabled
   ansible.builtin.command:
     cmd: loginctl show-user {{ ansible_facts['user_id'] }} --property=Linger

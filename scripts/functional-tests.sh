@@ -9,8 +9,8 @@
 # HTTP 200 through Caddy). This script proves each service actually works:
 # real inference through Ollama, a real search through SearXNG, real auth
 # enforcement at the Caddy layer, real Ollama connectivity from inside
-# the Open WebUI container, Open Terminal's network isolation and the
-# post-quantum key exchange.
+# the Open WebUI container, Open Terminal's network isolation, the
+# post-quantum key exchange and TLS between the services.
 #
 # Self-contained: no sourcing, no sibling-file dependency, so it can run
 # directly on a deployed host or be piped over ssh to one that doesn't have
@@ -277,8 +277,9 @@ print(" ".join(status) if status else "ERROR: no Ollama URL in the container")
 step_open_terminal() {
     printf '%b── Open Terminal ───────────────────────────────────%b\n' "${CYAN}" "${NC}"
 
-    # Open WebUI reaches Open Terminal through the host; any HTTP status
-    # proves the connection, the API key is not needed for that.
+    # Open WebUI reaches Open Terminal's Caddy through the host and checks
+    # its certificate; any HTTP status proves the connection, the API key is
+    # not needed for that.
     local out
     out=$(podman exec llm-companion-open-webui python3 -c '
 import sys, urllib.error, urllib.request
@@ -289,7 +290,7 @@ except urllib.error.HTTPError:
     print("reached")
 except Exception as e:
     print("ERROR: " + str(e))
-' "http://host.containers.internal:${TERMINAL_PORT}/openapi.json" 2>&1)
+' "https://host.containers.internal:${TERMINAL_PORT}/openapi.json" 2>&1)
     if [[ "${out##*$'\n'}" == "reached" ]]; then
         ok "Open Terminal — reached from Open WebUI (host.containers.internal:${TERMINAL_PORT})"
     else
@@ -321,10 +322,12 @@ print("closed")
     read -ra urls <<< "$(podman exec llm-companion-open-webui printenv OLLAMA_BASE_URLS 2>/dev/null | tr ';' ' ')"
     [[ ${#urls[@]} -gt 0 ]] || fail "Open Terminal — refused by Ollama" "No OLLAMA_BASE_URLS in Open WebUI's container"
     for url in "${urls[@]}"; do
+        # Open Terminal does not trust Ollama's CA: skip the check, the
+        # point is the key.
         code=$(podman exec llm-terminal-open-terminal python3 -c '
-import sys, urllib.error, urllib.request
+import ssl, sys, urllib.error, urllib.request
 try:
-    urllib.request.urlopen(sys.argv[1] + "/api/tags", timeout=10)
+    urllib.request.urlopen(sys.argv[1] + "/api/tags", timeout=10, context=ssl._create_unverified_context())
     print(200)
 except urllib.error.HTTPError as e:
     print(e.code)
@@ -385,6 +388,36 @@ step_tls() {
         ok "${name}"
     else
         fail "${name}" "$(grep -m1 -iE 'error|alert' <<< "${out}" || echo "no TLS 1.3 group reported")"
+    fi
+
+    # Inside the pod: each service serves TLS with a certificate Open WebUI
+    # trusts, and PostgreSQL refuses a connection without it.
+    out=$(podman exec llm-companion-open-webui python3 -c '
+import os, ssl, urllib.error, urllib.request
+import psycopg2
+ctx = ssl.create_default_context()
+for name, url in (("Open WebUI", "https://localhost:3000/health"),
+                  ("SearXNG", "https://localhost:8888/"),
+                  ("Tika", "https://localhost:9998/version")):
+    try:
+        urllib.request.urlopen(url, timeout=10, context=ctx)
+    except urllib.error.HTTPError:
+        pass
+    except Exception as e:
+        print(f"{name}: {e}")
+url = os.environ["PGVECTOR_DB_URL"]
+psycopg2.connect(url).close()
+try:
+    psycopg2.connect(url.split("?")[0] + "?sslmode=disable").close()
+    print("PostgreSQL: accepted a connection without TLS")
+except psycopg2.OperationalError:
+    pass
+print("done")
+' 2>&1)
+    if [[ "${out}" == "done" ]]; then
+        ok "TLS — Open WebUI, SearXNG, Tika and PostgreSQL, checked; PostgreSQL refuses plain TCP"
+    else
+        fail "TLS — inside the pod" "${out}"
     fi
 }
 

@@ -159,7 +159,7 @@ if not row:
     sys.exit("no admin account in the restored database")
 users = db.execute("select count(*) from user").fetchone()[0]
 chats = db.execute("select count(*) from chat").fetchone()[0]
-req = urllib.request.Request("http://127.0.0.1:3000/api/v1/auths/signin",
+req = urllib.request.Request("https://127.0.0.1:3000/api/v1/auths/signin",
                              data=json.dumps({"email": row[1], "password": os.environ["PW"]}).encode(),
                              headers={"Content-Type": "application/json"})
 try:
