@@ -394,6 +394,88 @@
     llm_stack_ollama_backend_key: "{{ llm_stack_ollama_backend_key_line.stdout | regex_replace('^OLLAMA_BACKEND_KEY=', '') }}"
   no_log: true # secret material — never let this reach -v output or logs
 
+# ── Cloud fallbacks (llm_fallback_providers) ──────────────────────────────────
+- name: Check llm_fallback_providers entries
+  ansible.builtin.assert:
+    that:
+      - item.provider is defined
+      - item.provider in ['lumo', 'openrouter', 'anthropic']
+      - item.model is defined and item.model | length > 0
+      - item.provider != 'lumo' or item.api_base is defined
+      - (item.api_base | default('https://')) is match('^https://')
+    fail_msg: >-
+      llm_fallback_providers: each entry needs provider (lumo, openrouter or
+      anthropic) and model, and an https:// api_base, required for lumo.
+      Got: {{ item }}
+    quiet: true
+  loop: "{{ llm_fallback_providers }}"
+
+- name: Read the cloud fallback keys
+  when: llm_fallback_providers | length > 0
+  no_log: true # secret material — never let this block reach -v output or logs
+  block:
+    - name: Check ~/.config/ollama/fallback-keys.env
+      ansible.builtin.stat:
+        path: "{{ ansible_facts['user_dir'] }}/.config/ollama/fallback-keys.env"
+      register: llm_stack_fallback_keys_stat
+
+    - name: Keep the cloud fallback keys readable by their owner only
+      ansible.builtin.file:
+        path: "{{ ansible_facts['user_dir'] }}/.config/ollama/fallback-keys.env"
+        mode: "0600"
+      when: llm_stack_fallback_keys_stat.stat.exists
+
+    - name: Read ~/.config/ollama/fallback-keys.env
+      ansible.builtin.slurp:
+        src: "{{ ansible_facts['user_dir'] }}/.config/ollama/fallback-keys.env"
+      register: llm_stack_fallback_keys_file
+      failed_when: false
+
+    - name: Parse the cloud fallback keys
+      ansible.builtin.set_fact:
+        llm_stack_fallback_keys: >-
+          {{ dict(llm_stack_fallback_key_lines | map('regex_replace', '^([A-Z]+)_API_KEY=.*$', '\1') | map('lower')
+                  | zip(llm_stack_fallback_key_lines | map('regex_replace', '^[A-Z]+_API_KEY=', ''))) }}
+      vars:
+        llm_stack_fallback_key_lines: >-
+          {{ (llm_stack_fallback_keys_file.content | default('') | b64decode).splitlines()
+             | select('match', '^[A-Z]+_API_KEY=.+$') | list }}
+
+# Outside the no_log block, so that the message names the missing key.
+- name: Check every fallback provider has its key
+  ansible.builtin.assert:
+    that: item in llm_stack_fallback_keys
+    fail_msg: >-
+      llm_fallback_providers: {{ item }} needs {{ item | upper }}_API_KEY in
+      ~/.config/ollama/fallback-keys.env
+    quiet: true
+  loop: "{{ llm_fallback_providers | map(attribute='provider') | unique | list }}"
+  when: llm_fallback_providers | length > 0
+
+# Sent by Open WebUI and Caddy to LiteLLM.
+- name: Generate LiteLLM's key
+  ansible.builtin.shell:
+    cmd: >-
+      umask 077 && printf 'LITELLM_MASTER_KEY=sk-litellm-%s\n' "$(openssl rand -hex 24)"
+      > {{ ansible_facts['user_dir'] }}/.config/ollama/litellm-key.env
+    creates: "{{ ansible_facts['user_dir'] }}/.config/ollama/litellm-key.env"
+  when: llm_fallback_providers | length > 0
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Read LiteLLM's key
+  ansible.builtin.command:
+    cmd: grep LITELLM_MASTER_KEY "{{ ansible_facts['user_dir'] }}/.config/ollama/litellm-key.env"
+  register: llm_stack_litellm_key_line
+  changed_when: false
+  when: llm_fallback_providers | length > 0
+  no_log: true # secret material — never let this reach -v output or logs
+
+- name: Parse LiteLLM's key
+  ansible.builtin.set_fact:
+    llm_stack_litellm_key: "{{ llm_stack_litellm_key_line.stdout | regex_replace('^LITELLM_MASTER_KEY=', '') }}"
+  when: llm_fallback_providers | length > 0
+  no_log: true # secret material — never let this reach -v output or logs
+
 # Open WebUI's ollama.api_configs: the key for each Ollama URL, by index.
 - name: Build Open WebUI's Ollama connection settings
   ansible.builtin.set_fact:

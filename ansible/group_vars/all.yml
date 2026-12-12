@@ -142,6 +142,26 @@ ollama_image_tag: "ollama-{{ ollama_build_target }}:latest"
 # WireGuard tunnel (interface wg-llm).
 llm_ollama_port: 11435
 
+# ── Cloud fallbacks ──────────────────────────────────────────────────────────
+# Cloud models that answer, in this order, when Ollama does not (stopped,
+# host down, tunnel cut): Open WebUI's chats and /ollama/v1/chat/completions
+# go through LiteLLM, which tries Ollama first. Prompts, and the document
+# excerpts added to them, then leave the host. Empty: no LiteLLM, nothing
+# leaves.
+# Each entry: provider (lumo, openrouter or anthropic), model (LiteLLM's
+# name), api_base (https://, required for lumo). Keys: <PROVIDER>_API_KEY
+# lines in ~/.config/ollama/fallback-keys.env, written by hand (the playbook
+# sets mode 0600). Example:
+#   llm_fallback_providers:
+#     - {provider: lumo, model: openai/lumo-max, api_base: "https://lumo-api.proton.me/v1"}
+#     - {provider: openrouter, model: "openrouter/~deepseek/deepseek-flash-latest"}
+#     - {provider: anthropic, model: anthropic/claude-opus-5-5}
+#     - {provider: anthropic, model: anthropic/claude-sonnet-5-5}
+llm_fallback_providers: []
+# Seconds LiteLLM waits for Ollama before trying the next model: long, so a
+# slow answer on a CPU does not count as Ollama being down.
+llm_fallback_timeout: 600
+
 # ── Ollama on other hosts ────────────────────────────────────────────────────
 # Hosts in the llm_ollama group run Ollama alone, with their own
 # ollama_build_target; the other hosts run the stack without Ollama. Every
