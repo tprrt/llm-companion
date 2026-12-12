@@ -17,6 +17,12 @@
 # the repo checked out:
 #   ssh myhost 'bash -s' < scripts/functional-tests.sh
 #
+# With cloud fallbacks (llm_fallback_providers), it also chats through
+# /ollama/v1. --fallback-switch then stops Ollama for one request, which a
+# cloud model must answer, and starts it again: the cloud provider gets
+# that prompt.
+#   ssh myhost 'bash -s -- --fallback-switch' < scripts/functional-tests.sh
+#
 # Run this on demand after any change to confirm nothing broke. It is
 # heavier and slower than check-services.sh (a real inference call, a real
 # web search), so it is not installed by Ansible and not run in CI, which
@@ -34,6 +40,14 @@
 # =============================================================================
 
 set -uo pipefail
+
+FALLBACK_SWITCH=false
+for arg in "$@"; do
+    case "${arg}" in
+        --fallback-switch) FALLBACK_SWITCH=true ;;
+        *) printf 'Usage: %s [--fallback-switch]\n' "$0" >&2; exit 2 ;;
+    esac
+done
 
 GREEN='\033[0;32m'; RED='\033[0;31m'; CYAN='\033[0;36m'; NC='\033[0m'
 
@@ -423,11 +437,176 @@ print("done")
     fi
 }
 
+# The first generative model on Ollama, or nothing.
+first_model() {
+    get_bearer "${BASE_URL}/ollama/api/tags" 10 | sed '$d' | python3 -c '
+import json, sys
+try:
+    models = [m["name"] for m in json.load(sys.stdin).get("models", [])]
+    print(([m for m in models if "embed" not in m] or [""])[0])
+except Exception:
+    print("")
+'
+}
+
+# fallback_chat NAME MODEL: chats through /ollama/v1 and sets ANSWERED_BY to
+# the model in the reply, or fails NAME and returns 1.
+ANSWERED_BY=""
+fallback_chat() {
+    local name="$1" model="$2" body raw code json
+    ANSWERED_BY=""
+    # reasoning_effort "none": no thinking, which can take minutes on a CPU.
+    body=$(python3 -c '
+import json, sys
+print(json.dumps({"model": sys.argv[1], "reasoning_effort": "none", "max_tokens": 50,
+                  "messages": [{"role": "user", "content": "Say OK."}]}))
+' "${model}")
+    if ! raw=$(post_json "${BASE_URL}/ollama/v1/chat/completions" "${body}" 180); then
+        fail "${name}" "curl failed — no reply within 180 s"
+        return 1
+    fi
+    code="${raw##*$'\n'}"
+    json="${raw%$'\n'*}"
+    if [[ "${code}" != "200" ]]; then
+        fail "${name}" "HTTP ${code}. Raw reply: ${json}"
+        return 1
+    fi
+    ANSWERED_BY=$(printf '%s' "${json}" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+    print(d["model"] if (d["choices"][0]["message"].get("content") or "").strip() else "")
+except Exception:
+    print("")
+')
+    if [[ -z "${ANSWERED_BY}" ]]; then
+        fail "${name}" "No answer in the reply: ${json}"
+        return 1
+    fi
+}
+
+ollama_healthy() {
+    [[ "$(podman inspect --format '{{.State.Health.Status}}' llm-ollama-ollama 2>/dev/null)" == healthy &&
+       "$(podman inspect --format '{{.State.Health.Status}}' llm-ollama-caddy 2>/dev/null)" == healthy ]]
+}
+
+step_fallback() {
+    printf '%b── Cloud fallbacks (LiteLLM) ───────────────────────%b\n' "${CYAN}" "${NC}"
+
+    local model
+    model=$(first_model)
+    if [[ -z "${model}" ]]; then
+        fail "Fallback — no model pulled" "Run './scripts/pull-models.sh' first, then re-run this check."
+        return
+    fi
+
+    fallback_chat "Fallback — chat through /ollama/v1 (${model})" "${model}" || return
+    if [[ "${ANSWERED_BY}" != "${model}" ]]; then
+        fail "Fallback — chat through /ollama/v1 (${model})" "Answered by ${ANSWERED_BY} while Ollama is up"
+        return
+    fi
+    ok "Fallback — chat through /ollama/v1 answered by Ollama (${model})"
+
+    # Cloud models answer only as fallbacks: a request that names one is
+    # refused before it reaches the provider.
+    local raw code
+    raw=$(post_json "${BASE_URL}/ollama/v1/chat/completions" \
+        '{"model": "cloud/any", "max_tokens": 5, "messages": [{"role": "user", "content": "Say OK."}]}' 30)
+    code="${raw##*$'\n'}"
+    if [[ "${code}" == "403" ]]; then
+        ok "Fallback — a cloud model named in a request is refused (HTTP 403)"
+    else
+        fail "Fallback — a cloud model named in a request is refused" "HTTP ${code}, expected 403. Raw reply: ${raw%$'\n'*}"
+    fi
+
+    # Nor can a request bring its own fallbacks, or reach the cloud by making
+    # Ollama fail: a broken image gets Ollama's error.
+    local body
+    body=$(python3 -c '
+import json, sys
+print(json.dumps({"model": sys.argv[1], "max_tokens": 5,
+                  "fallbacks": ["cloud/any"], "messages": [{"role": "user", "content": "Say OK."}]}))
+' "${model}")
+    raw=$(post_json "${BASE_URL}/ollama/v1/chat/completions" "${body}" 30)
+    code="${raw##*$'\n'}"
+    if [[ "${code}" == "400" ]]; then
+        ok "Fallback — a request with its own fallbacks is refused (HTTP 400)"
+    else
+        fail "Fallback — a request with its own fallbacks is refused" "HTTP ${code}, expected 400. Raw reply: ${raw%$'\n'*}"
+    fi
+    body=$(python3 -c '
+import json, sys
+print(json.dumps({"model": sys.argv[1] + ",cloud/any", "max_tokens": 5,
+                  "messages": [{"role": "user", "content": "Say OK."}]}))
+' "${model}")
+    raw=$(post_json "${BASE_URL}/ollama/v1/chat/completions" "${body}" 30)
+    code="${raw##*$'\n'}"
+    if [[ "${code}" == "400" ]]; then
+        ok "Fallback — a request naming several models is refused (HTTP 400)"
+    else
+        fail "Fallback — a request naming several models is refused" "HTTP ${code}, expected 400. Raw reply: ${raw%$'\n'*}"
+    fi
+    body=$(python3 -c '
+import json, sys
+print(json.dumps({"model": sys.argv[1], "max_tokens": 5, "messages": [{"role": "user", "content": [
+    {"type": "text", "text": "Say OK."},
+    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]}))
+' "${model}")
+    raw=$(post_json "${BASE_URL}/ollama/v1/chat/completions" "${body}" 60)
+    code="${raw##*$'\n'}"
+    if [[ "${code}" != "200" ]]; then
+        ok "Fallback — a request Ollama refuses does not go to the cloud (HTTP ${code})"
+    else
+        fail "Fallback — a request Ollama refuses does not go to the cloud" "HTTP 200: ${raw%$'\n'*}"
+    fi
+
+    [[ "${FALLBACK_SWITCH}" == true ]] || return
+    if ! systemctl --user cat llm-ollama >/dev/null 2>&1; then
+        fail "Fallback — switch" "Ollama does not run on this host: stop it on its host instead"
+        return
+    fi
+
+    # Ollama is started again even if this script stops early.
+    trap 'systemctl --user start llm-ollama' EXIT
+    systemctl --user stop llm-ollama
+    if fallback_chat "Fallback — chat with Ollama stopped" "${model}"; then
+        if [[ "${ANSWERED_BY}" == "${model}" ]]; then
+            fail "Fallback — chat with Ollama stopped" "Answered by ${model} while Ollama is stopped"
+        else
+            ok "Fallback — chat with Ollama stopped answered by ${ANSWERED_BY}"
+        fi
+    fi
+    systemctl --user start llm-ollama
+    trap - EXIT
+
+    for _ in $(seq 1 60); do
+        ollama_healthy && break
+        sleep 2
+    done
+    if ! ollama_healthy; then
+        fail "Fallback — Ollama back" "llm-ollama is not healthy 120 s after its start"
+        return
+    fi
+    # LiteLLM checks a URL that did not answer again after 10 s.
+    sleep 10
+    fallback_chat "Fallback — chat with Ollama back" "${model}" || return
+    if [[ "${ANSWERED_BY}" != "${model}" ]]; then
+        fail "Fallback — chat with Ollama back" "Answered by ${ANSWERED_BY} once Ollama is back"
+        return
+    fi
+    ok "Fallback — chat with Ollama back answered by Ollama (${model})"
+}
+
 step_tls
 step_auth
 step_open_webui
 step_open_terminal
 step_searxng
 step_ollama
+if podman container exists llm-companion-litellm; then
+    step_fallback
+elif [[ "${FALLBACK_SWITCH}" == true ]]; then
+    fail "Fallback — switch" "No LiteLLM container: llm_fallback_providers is empty"
+fi
 
 exit "${rc}"
