@@ -90,6 +90,23 @@ spec:
     requests:
       storage: 1Gi
 
+{% if llm_fallback_providers %}
+---
+# The models LiteLLM last found on each Ollama URL.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: llm-litellm-data
+  labels:
+    app: llm-companion
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 64Mi
+
+{% endif %}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -149,6 +166,208 @@ data:
       </server>
     </properties>
 
+{% if llm_fallback_providers %}
+  # LiteLLM's cloud models, tried in order when Ollama does not answer. The
+  # litellm container adds a route per model it finds on Ollama. Keys come
+  # from the environment (os.environ/).
+{% set litellm_cloud = [] %}
+{% for fb in llm_fallback_providers %}
+{%   set _ = litellm_cloud.append({
+       'model_name': 'cloud/' ~ fb.provider ~ '/' ~ (fb.model | regex_replace('^[^/]+/', '')),
+       'litellm_params': {'model': fb.model, 'api_key': 'os.environ/' ~ (fb.provider | upper) ~ '_API_KEY'}
+                         | combine({'api_base': fb.api_base} if fb.api_base is defined else {})}) %}
+{% endfor %}
+{#
+  Each cloud model falls back to the next ones. Nothing falls back from
+  Ollama's models: fallback_only.py sends a chat to the cloud only when no
+  Ollama URL answers, not when Ollama refuses a request.
+#}
+{% set litellm_cloud_names = litellm_cloud | map(attribute='model_name') | list %}
+{% set litellm_cloud_fallbacks = [] %}
+{% for name in litellm_cloud_names[:-1] %}
+{%   set _ = litellm_cloud_fallbacks.append({name: litellm_cloud_names[loop.index:]}) %}
+{% endfor %}
+  # drop_params: LiteLLM leaves out the parameters it knows a provider does
+  # not take, instead of failing the request.
+  litellm-config.json: {{ {
+      'model_list': litellm_cloud,
+      'router_settings': {'fallbacks': litellm_cloud_fallbacks},
+      'general_settings': {'master_key': 'os.environ/LITELLM_MASTER_KEY'},
+      'litellm_settings': {'callbacks': ['fallback_only.fallback_only'], 'drop_params': true},
+    } | to_json | to_json }}
+
+  # Cloud models answer only as fallbacks: hidden from the model list, and
+  # refused when a request names one or carries its own routing. Ollama's
+  # URLs are checked before each request, and chats go only to those that
+  # answer: an Ollama host that is down can accept the connection through
+  # rootless Podman's network and never answer, which LiteLLM would wait out.
+  fallback_only.py: |
+    import asyncio
+    import json
+    import os
+    import random
+    import ssl
+    import time
+
+    import httpx
+    from fastapi import HTTPException
+    from litellm.constants import RETURN_RAW_MODEL_NAME_METADATA_KEY
+    from litellm.integrations.custom_logger import CustomLogger
+
+    HERE = os.path.dirname(__file__)
+    with open(os.path.join(HERE, 'litellm-config.json')) as f:
+        FIRST_CLOUD = next(route['model_name'] for route in json.load(f)['model_list']
+                           if route['model_name'].startswith('cloud/'))
+    # Written by the litellm container's start: Ollama's URLs, the URLs that
+    # have each model, and the names without ':latest'.
+    with open(os.path.join(HERE, 'ollama-hosts.json')) as f:
+        OLLAMA = json.load(f)
+    HIDDEN = ('cloud/', '_host')
+    # Request fields with which a client would choose other models, URLs or
+    # keys, or fake a failure, and so reach the cloud while Ollama answers.
+    REFUSED_FIELDS = frozenset({
+        'fallbacks', 'context_window_fallbacks', 'content_policy_fallbacks',
+        'mock_testing_fallbacks', 'mock_testing_context_fallbacks',
+        'mock_testing_content_policy_fallbacks', 'mock_testing_rate_limit_error',
+        'mock_response', 'mock_timeout', 'mock_delay',
+        'api_base', 'base_url', 'api_key', 'api_version', 'user_config', 'model_list',
+    })
+
+
+    class FallbackOnly(CustomLogger):
+        enforces_request_content = True
+
+        def __init__(self):
+            super().__init__()
+            self.client = None
+            # URL index -> until when to leave it out: after a quick check it
+            # failed (slow_until), or after a patient one too (down_until).
+            self.slow_until = {}
+            self.down_until = {}
+            # URL index -> why it refused the last check: a wrong key or a
+            # certificate LiteLLM does not accept. No cloud answer then.
+            self.refused = {}
+
+        async def answering_urls(self, patient=False, answering=()):
+            """Indexes of the Ollama URLs that answer, added to answering. A quick
+            check (3 s) leaves out a URL that fails it; a patient one (10 s),
+            made before a chat goes to the cloud, checks such a URL again. A URL
+            stays out for 10 s after a failed check."""
+            if self.client is None:
+                self.client = httpx.AsyncClient(
+                    verify=ssl.create_default_context(cafile=os.environ['SSL_CERT_FILE']),
+                    headers={'Authorization': 'Bearer ' + os.environ['OLLAMA_BACKEND_KEY']})
+
+            async def answers(i):
+                """'up', 'down', or why the URL refused the check."""
+                try:
+                    response = await self.client.get(OLLAMA['urls'][i] + '/api/version',
+                                                     timeout=10 if patient else 3)
+                except httpx.HTTPError as e:
+                    err = e
+                    for _ in range(10):
+                        if err is None or isinstance(err, ssl.SSLError):
+                            break
+                        err = err.__cause__ or err.__context__
+                    return f'TLS: {err}' if isinstance(err, ssl.SSLError) else 'down'
+                if response.status_code == 200:
+                    return 'up'
+                # Caddy answers 502 while Ollama behind it is stopped.
+                return 'down' if response.status_code >= 500 else f'HTTP {response.status_code}'
+
+            now = time.monotonic()
+            failed = self.down_until if patient else self.slow_until
+            due = [i for i in range(len(OLLAMA['urls'])) if i not in answering
+                   and self.down_until.get(i, 0) <= now
+                   and (patient or self.slow_until.get(i, 0) <= now)]
+            up = set(answering)
+            results = await asyncio.gather(*(answers(i) for i in due))
+            now = time.monotonic()  # the 10 s count from the end of the check
+            for i, result in zip(due, results):
+                if result == 'up':
+                    self.slow_until.pop(i, None)
+                    self.down_until.pop(i, None)
+                    self.refused.pop(i, None)
+                    up.add(i)
+                else:
+                    failed[i] = now + 10
+                    if result == 'down':
+                        self.refused.pop(i, None)
+                    else:
+                        self.refused[i] = result
+            return up
+
+        async def has_model(self, i, model):
+            """Whether Ollama URL i has model, by its current model list."""
+            try:
+                response = await self.client.get(OLLAMA['urls'][i] + '/api/tags', timeout=10)
+                names = {m['name'] for m in response.json()['models']}
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                return False
+            return model in names or model + ':latest' in names
+
+        async def urls_with(self, model, answering):
+            """The URLs known to have model, and those of answering that have it."""
+            known = OLLAMA['hosts'].get(model, [])
+            up = [i for i in known if i in answering]
+            others = sorted(i for i in answering if i not in known)
+            if not up and others:
+                # The URLs known to have the model do not answer, or none is
+                # known: a model pulled, or a URL that came up, since LiteLLM
+                # started. Ask the URLs that answer before the cloud.
+                found = await asyncio.gather(*(self.has_model(i, model) for i in others))
+                up = [i for i, ok in zip(others, found) if ok]
+                if up:
+                    known = OLLAMA['hosts'][model] = sorted(set(known) | set(up))
+            return known, up
+
+        async def async_filter_listed_models(self, user_api_key_dict, model_names):
+            return [name for name in model_names
+                    if not name.startswith(HIDDEN) and name not in OLLAMA['aliases']]
+
+        async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
+            model = data.get('model')
+            # One model name only: LiteLLM would send a list or a
+            # comma-separated string to each model in it.
+            if not isinstance(model, str) or not model or ',' in model:
+                raise HTTPException(status_code=400, detail='Give one model name')
+            if model.startswith('cloud/'):
+                raise HTTPException(status_code=403,
+                                    detail='Cloud models answer only when Ollama does not')
+            if model.startswith('_host'):
+                raise HTTPException(status_code=403, detail='Routes to one Ollama URL are internal')
+            refused = sorted(REFUSED_FIELDS & data.keys())
+            if refused:
+                raise HTTPException(status_code=400, detail='Fields not accepted: ' + ', '.join(refused))
+            answering = await self.answering_urls()
+            known, up = await self.urls_with(model, answering)
+            if not up and len(answering) < len(OLLAMA['urls']):
+                # One slow check is not Ollama down: before the cloud, check
+                # again, for longer, the URLs that did not answer.
+                answering = await self.answering_urls(patient=True, answering=answering)
+                known, up = await self.urls_with(model, answering)
+            # A model no Ollama URL is known to have gets no cloud answer either,
+            # even while none answers.
+            if not up and not known:
+                raise HTTPException(status_code=404, detail=f'Ollama has no model {model}')
+            if not up and self.refused:
+                raise HTTPException(status_code=502, detail='No cloud answer: Ollama refused the check, at ' + ', '.join(
+                    f"{OLLAMA['urls'][i]} ({why})" for i, why in sorted(self.refused.items())))
+            if up:
+                data['model'] = f'_host{random.choice(up)}/{model}'
+            else:
+                data['model'] = FIRST_CLOUD
+                # The reply names the model that answered, as after a fallback,
+                # not the one asked for.
+                metadata = data.setdefault('metadata', {})
+                if isinstance(metadata, dict):
+                    metadata[RETURN_RAW_MODEL_NAME_METADATA_KEY] = True
+            return data
+
+
+    fallback_only = FallbackOnly()
+
+{% endif %}
   searxng-settings.yml: |
     use_default_settings: true
 
@@ -186,8 +405,8 @@ spec:
   'ollama.base_urls': {'set': llm_ollama_urls},
   'ui.default_user_role': {'set': 'pending'},
   'task.model.default': {'set': 'qwen3.5-0.8b-4k:latest'},
-  'task.model.params': {'merge': {'think': false}},
-  'models.default_params': {'merge': {'think': (none if llm_chat_thinking | bool else false)}},
+  'task.model.params': {'merge': {'think': false, 'reasoning_effort': none}},
+  'models.default_params': {'merge': {'think': (none if llm_chat_thinking | bool else false), 'reasoning_effort': none}},
   'rag.embedding_engine': {'set': 'ollama'},
   'rag.embedding_model': {'set': 'embeddinggemma:300m'},
   'rag.ollama.base_url': {'set': llm_ollama_urls[0]},
@@ -197,6 +416,23 @@ spec:
   'rag.content_extraction_engine': {'set': 'tika'},
   'rag.tika_server_url': {'set': 'https://localhost:9998'},
 } %}
+{#
+  With cloud fallbacks, chats go to LiteLLM through an OpenAI connection,
+  instead of the Ollama connection; the init container adds that connection
+  to those an admin made. Open WebUI takes the task model of
+  such a connection from task.model.external. LiteLLM drops Ollama's "think":
+  reasoning_effort "none" turns thinking off.
+#}
+{% if llm_fallback_providers %}
+{% set owui_managed = owui_managed | combine({
+  'ollama.enable': {'set': false},
+  'openai.enable': {'set': true},
+  'task.model.external': {'set': owui_managed['task.model.default'].set},
+  'task.model.params': {'merge': {'think': false, 'reasoning_effort': 'none'}},
+  'models.default_params': {'merge': {'think': (none if llm_chat_thinking | bool else false),
+                                      'reasoning_effort': (none if llm_chat_thinking | bool else 'none')}},
+}) %}
+{% endif %}
   initContainers:
     # Runs before Open WebUI, with stdlib sqlite3 only: writes the stack-managed
     # settings (owui_managed) into the database, points an Open Terminal
@@ -238,6 +474,58 @@ spec:
           # Ollama's key, kept in the Secret.
           managed['ollama.api_configs'] = {'set': json.loads(os.environ['LLM_OLLAMA_API_CONFIGS'])}
           managed['rag.ollama.api_key'] = {'set': os.environ['LLM_OLLAMA_BACKEND_KEY']}
+          litellm_url = 'https://localhost:4000/v1'
+          litellm_key = os.environ.get('LLM_LITELLM_KEY')
+
+          def openai_connections(c):
+              """Add LiteLLM's OpenAI connection with cloud fallbacks, remove it
+              without, and keep the others. Open WebUI keys a connection's
+              settings by its index in the list."""
+              def get(key, default):
+                  row = c.execute('SELECT value FROM config WHERE key = ?', (key,)).fetchone()
+                  return json.loads(row[0]) if row else default
+              urls = get('openai.api_base_urls', [])
+              keys = get('openai.api_keys', [])
+              configs = get('openai.api_configs', {})
+              urls = urls if isinstance(urls, list) else []
+              if not litellm_key and litellm_url not in urls:
+                  return []
+              keys = (keys if isinstance(keys, list) else []) + [''] * len(urls)
+              keys = keys[:len(urls)]
+              configs = configs if isinstance(configs, dict) else {}
+              new = {}
+              if litellm_key:
+                  if litellm_url not in urls:
+                      if urls == ['https://api.openai.com/v1'] and keys == ['']:
+                          # Open WebUI's unused default, and its settings.
+                          urls, keys = [], []
+                          configs.pop('0', None)
+                          configs.pop('https://api.openai.com/v1', None)
+                      urls.append(litellm_url)
+                      keys.append('')
+                  keys[urls.index(litellm_url)] = litellm_key
+                  new = {'openai.enable': True}
+              elif litellm_url in urls:
+                  i = urls.index(litellm_url)
+                  del urls[i], keys[i]
+                  configs = {(str(int(k) - 1) if k.isdigit() and int(k) > i else k): v
+                             for k, v in configs.items() if k not in (str(i), litellm_url)}
+                  new = {'ollama.enable': True}
+                  if not urls:
+                      urls, keys = ['https://api.openai.com/v1'], ['']
+                      new['openai.enable'] = False
+                  print('Cloud fallbacks off: chats go to Ollama again')
+              new.update({'openai.api_base_urls': urls, 'openai.api_keys': keys,
+                          'openai.api_configs': configs})
+              changed = []
+              for key, value in new.items():
+                  if get(key, None) != value:
+                      c.execute('INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?) '
+                                'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+                                (key, json.dumps(value, separators=(',', ':')), int(time.time())))
+                      changed.append(key)
+              c.commit()
+              return changed
           if os.path.exists(db):
               c = sqlite3.connect(db)
               if c.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'config'").fetchone():
@@ -261,6 +549,9 @@ spec:
                           changed.append(key)
                   c.commit()
                   print('Stack-managed settings updated: ' + (', '.join(changed) if changed else 'none, all current'))
+
+                  changed = openai_connections(c)
+                  print('OpenAI connections updated: ' + (', '.join(changed) if changed else 'none, all current'))
 
                   # Open Terminal left the pod, then moved behind HTTPS.
                   old_urls = ('http://localhost:8000', 'http://127.0.0.1:8000',
@@ -296,6 +587,13 @@ spec:
               key: ollama-backend-key
         - name: LLM_TERMINAL_URL
           value: "https://host.containers.internal:{{ llm_terminal_port }}"
+{% if llm_fallback_providers %}
+        - name: LLM_LITELLM_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: litellm-master-key
+{% endif %}
       resources:
         requests:
           cpu: 50m
@@ -319,6 +617,20 @@ spec:
     # ── Open WebUI ───────────────────────────────────────────────────────────
     - name: open-webui # NOSONAR — Podman pod, not Kubernetes; S6864/S6870/S6873/S6892/S6897 are inapplicable
       image: ghcr.io/open-webui/open-webui:v0.13.5-slim@sha256:f5c36d2d6c39fa6dac100ef6907d741b9571ab3d7be2368a06fa6fc13c35e25f
+{% if llm_fallback_providers %}
+      # Open WebUI keeps the model list it gets at startup when the list is
+      # not empty: wait up to 2 min for LiteLLM, which starts with it.
+      command:
+        - bash
+        - -c
+        - |
+          while [ "$SECONDS" -lt 120 ]; do
+            curl -sf -m 5 --cacert /etc/llm-companion/ca-bundle.pem -o /dev/null \
+              https://localhost:4000/health/liveliness && break
+            sleep 2
+          done
+          exec bash start.sh
+{% endif %}
       env:
         # Open WebUI binds on port 3000 (not 8080) to avoid conflicting with Caddy.
         - name: PORT
@@ -331,6 +643,20 @@ spec:
             secretKeyRef:
               name: llm-companion-secrets
               key: ollama-api-configs
+{% if llm_fallback_providers %}
+        # Chats through LiteLLM (owui_managed), from the first start.
+        - name: ENABLE_OLLAMA_API
+          value: "false"
+        - name: ENABLE_OPENAI_API
+          value: "true"
+        - name: OPENAI_API_BASE_URLS
+          value: "https://localhost:4000/v1"
+        - name: OPENAI_API_KEYS
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: litellm-master-key
+{% endif %}
         # The bundle the init container writes: aiohttp reads SSL_CERT_FILE,
         # requests REQUESTS_CA_BUNDLE.
         - name: SSL_CERT_FILE
@@ -365,17 +691,22 @@ spec:
         # the model ID, ":latest" included, or Open WebUI uses the chat model.
         - name: TASK_MODEL
           value: "{{ owui_managed['task.model.default'].set }}"
+{% if llm_fallback_providers %}
+        # The task model of the OpenAI connection, which LiteLLM serves.
+        - name: TASK_MODEL_EXTERNAL
+          value: "{{ owui_managed['task.model.external'].set }}"
+{% endif %}
         # The task model thinks by default and Ollama 0.40.x ignores a
         # "/no_think" prompt; without this, short tasks spend their whole
         # token budget thinking and return nothing.
         - name: TASK_MODEL_PARAMS
-          value: '{"think": false}'
+          value: '{{ owui_managed['task.model.params'].merge | dict2items | rejectattr('value', 'none') | items2dict | to_json }}'
 {% if not llm_chat_thinking | bool %}
         # Chat models think before answering unless told otherwise, which on a
         # CPU host can take longer than the answer. Default to no thinking;
         # per-model settings and the per-chat toggle still override it.
         - name: DEFAULT_MODEL_PARAMS
-          value: '{"think": false}'
+          value: '{{ owui_managed['models.default_params'].merge | dict2items | rejectattr('value', 'none') | items2dict | to_json }}'
 {% endif %}
         # Cache the Ollama model list instead of re-fetching it on every request.
         - name: ENABLE_BASE_MODELS_CACHE
@@ -433,7 +764,9 @@ spec:
             - python3
             - -c
             - "import urllib.request; urllib.request.urlopen('https://localhost:3000/health', timeout=8)"
-        initialDelaySeconds: 30
+        # Failures restart the container; with fallbacks, the wait for
+        # LiteLLM above comes first.
+        initialDelaySeconds: {{ 150 if llm_fallback_providers else 30 }}
         periodSeconds: 30
         timeoutSeconds: 10
       readinessProbe:
@@ -487,6 +820,148 @@ spec:
           mountPath: /certs
           readOnly: true
 
+{% if llm_fallback_providers %}
+    # ── LiteLLM ──────────────────────────────────────────────────────────────
+    # Open WebUI's and /ollama/v1's chats: Ollama, then the cloud models of
+    # llm_fallback_providers when Ollama does not answer. Before starting, it
+    # lists the models on each Ollama URL: one that does not answer keeps the
+    # list it had, so its models still fall back.
+    - name: litellm # NOSONAR — Podman pod, not Kubernetes; S6864/S6870/S6873/S6892/S6897 are inapplicable
+      image: ghcr.io/berriai/litellm:v1.113.5@sha256:929120feb76d45552a9514f1b22a30a18d1ba1fbd0518a70dae63be5dc956759
+      command:
+        - python3
+        - -c
+        - |
+          import json, os, shutil, urllib.request
+
+          urls = json.loads(os.environ['LLM_OLLAMA_URLS'])
+          known_file = '/data/ollama-models.json'
+          try:
+              with open(known_file) as f:
+                  known = json.load(f)
+          except (OSError, ValueError):
+              known = {}
+          for url in urls:
+              req = urllib.request.Request(url + '/api/tags',
+                                           headers={'Authorization': 'Bearer ' + os.environ['OLLAMA_BACKEND_KEY']})
+              try:
+                  with urllib.request.urlopen(req, timeout=10) as r:
+                      known[url] = sorted(m['name'] for m in json.load(r)['models'])
+              except Exception as e:
+                  print(f'{url}: {e}; keeping the {len(known.get(url, []))} models found before')
+          known = {url: known[url] for url in urls if url in known}
+          with open(known_file, 'w') as f:
+              json.dump(known, f)
+
+          with open('/etc/litellm/litellm-config.json') as f:
+              config = json.load(f)
+          routes = []
+          hosts = {}      # model name -> indexes of the URLs that have it
+          aliases = set() # names without ':latest', which Ollama also accepts
+          for i, url in enumerate(urls):
+              for model in known.get(url, []):
+                  names = [model]
+                  if model.endswith(':latest'):
+                      names.append(model[:-len(':latest')])
+                      aliases.add(names[1])
+                  params = {'model': 'ollama_chat/' + model, 'api_base': url,
+                            'api_key': 'os.environ/OLLAMA_BACKEND_KEY',
+                            'timeout': int(os.environ['LLM_OLLAMA_TIMEOUT'])}
+                  # The model lists: a group per name over the URLs that have it.
+                  for name in names:
+                      hosts.setdefault(name, []).append(i)
+                      routes.append({'model_name': name, 'litellm_params': params})
+              # Chats go to a route per URL, which fallback_only.py picks among
+              # the URLs that answer; a wildcard, so it also takes the models
+              # pulled since this start.
+              routes.append({'model_name': f'_host{i}/*',
+                             'litellm_params': {'model': 'ollama_chat/*', 'api_base': url,
+                                                'api_key': 'os.environ/OLLAMA_BACKEND_KEY',
+                                                'timeout': int(os.environ['LLM_OLLAMA_TIMEOUT'])}})
+          config['model_list'] = routes + config['model_list']
+          # LiteLLM loads fallback_only.py from its config's directory.
+          os.makedirs('/tmp/litellm', exist_ok=True)
+          shutil.copy('/etc/litellm/fallback_only.py', '/tmp/litellm/')
+          with open('/tmp/litellm/ollama-hosts.json', 'w') as f:
+              json.dump({'urls': urls, 'hosts': hosts, 'aliases': sorted(aliases)}, f)
+          with open('/tmp/litellm/litellm-config.json', 'w') as f:
+              json.dump(config, f)
+          print('Ollama models: ' + ', '.join(sorted({m for ms in known.values() for m in ms})))
+          os.execvp('litellm', ['litellm', '--config', '/tmp/litellm/litellm-config.json',
+                                '--host', '127.0.0.1', '--port', '4000',
+                                '--ssl_keyfile_path', '/certs/tls.key', '--ssl_certfile_path', '/certs/tls.crt'])
+      env:
+        - name: LLM_OLLAMA_URLS
+          value: {{ llm_ollama_urls | to_json | to_json }}
+        - name: LLM_OLLAMA_TIMEOUT
+          value: "{{ llm_fallback_timeout }}"
+        - name: OLLAMA_BACKEND_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: ollama-backend-key
+        - name: LITELLM_MASTER_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: litellm-master-key
+{% for provider in llm_fallback_providers | map(attribute='provider') | unique %}
+        - name: {{ provider | upper }}_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: fallback-{{ provider }}-key
+{% endfor %}
+        # The pod's bundle, which has Ollama's CAs.
+        - name: SSL_CERT_FILE
+          value: /etc/llm-companion/ca-bundle.pem
+        # The model cost map in the image, not raw.githubusercontent.com.
+        - name: LITELLM_LOCAL_MODEL_COST_MAP
+          value: "True"
+      livenessProbe:
+        exec:
+          command:
+            - python3
+            - -c
+            - "import urllib.request; urllib.request.urlopen('https://localhost:4000/health/liveliness', timeout=8)"
+        initialDelaySeconds: 30
+        periodSeconds: 30
+        timeoutSeconds: 10
+      readinessProbe:
+        exec:
+          command:
+            - python3
+            - -c
+            - "import urllib.request; urllib.request.urlopen('https://localhost:4000/health/liveliness', timeout=8)"
+        initialDelaySeconds: 20
+        periodSeconds: 10
+        timeoutSeconds: 10
+      resources:
+        requests:
+          cpu: 50m
+          memory: 768Mi
+        limits:
+          cpu: 1000m
+          memory: 1536Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: litellm-data
+          mountPath: /data
+        - name: litellm-config
+          mountPath: /etc/litellm
+          readOnly: true
+        - name: ca-bundle
+          mountPath: /etc/llm-companion
+          readOnly: true
+        - name: stack-tls
+          mountPath: /certs
+          readOnly: true
+
+{% endif %}
     # ── SearXNG ──────────────────────────────────────────────────────────────
     # Internal-only metasearch engine used by Open WebUI for web search.
     # Not exposed outside the pod — reachable only on localhost:8888, HTTPS.
@@ -870,6 +1345,19 @@ spec:
     - name: pgvector-data
       persistentVolumeClaim:
         claimName: llm-pgvector-data
+{% if llm_fallback_providers %}
+    - name: litellm-data
+      persistentVolumeClaim:
+        claimName: llm-litellm-data
+    - name: litellm-config
+      configMap:
+        name: llm-companion-config
+        items:
+          - key: litellm-config.json
+            path: litellm-config.json
+          - key: fallback_only.py
+            path: fallback_only.py
+{% endif %}
     # ConfigMap volume: mounts the embedded Caddyfile into the Caddy container.
     - name: caddyfile
       configMap:

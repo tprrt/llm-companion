@@ -26,3 +26,10 @@
         name: llm_ollama
         tasks_from: pull
       when: llm_pull_models | bool and not llm_ollama_remote | bool
+    # LiteLLM lists Ollama's models when it starts. After the pulls of every
+    # host, as each task runs on all hosts before the next one.
+    - name: Restart LiteLLM to route the pulled models
+      ansible.builtin.command:
+        cmd: podman restart llm-companion-litellm
+      changed_when: true
+      when: llm_pull_models | bool and not llm_ollama_host | bool and llm_fallback_providers | length > 0

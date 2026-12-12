@@ -221,11 +221,14 @@ jobs:
             LLM_ANUBIS=false ./scripts/render-stack.sh cpu /tmp/stack-no-anubis.yml
             LLM_OLLAMA_URLS=https://10.77.0.2:11435,https://10.77.0.3:11435 \
               ./scripts/render-stack.sh cpu /tmp/stack-remote.yml
+            LLM_FALLBACK_PROVIDERS='[{"provider": "lumo", "model": "openai/lumo-max", "api_base": "https://lumo-api.proton.me/v1"},
+              {"provider": "openrouter", "model": "openrouter/~deepseek/deepseek-flash-latest"}]' \
+              ./scripts/render-stack.sh cpu /tmp/stack-fallback.yml
             for target in cpu rocm cuda; do
               LLM_OLLAMA_POD=true ./scripts/render-stack.sh "${target}" "/tmp/ollama-${target}.yml"
             done
             kubeconform -strict -summary /tmp/stack-cpu.yml /tmp/stack-rocm.yml /tmp/stack-cuda.yml \
-              /tmp/stack-tls.yml /tmp/stack-no-anubis.yml /tmp/stack-remote.yml \
+              /tmp/stack-tls.yml /tmp/stack-no-anubis.yml /tmp/stack-remote.yml /tmp/stack-fallback.yml \
               /tmp/ollama-cpu.yml /tmp/ollama-rocm.yml /tmp/ollama-cuda.yml
 
   # ---------------------------------------------------------------------------

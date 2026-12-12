@@ -12,8 +12,8 @@
 #   Reads Podman's native health state, which is driven by the livenessProbe
 #   fields in kube/stack.yml.j2. No curl or exec into the container needed.
 #   Open WebUI, Open Terminal, SearXNG, Tika, PostgreSQL, Caddy, Anubis
-#   unless llm_anubis is false, and Ollama and its key check when they run
-#   on this host → healthy / unhealthy
+#   unless llm_anubis is false, LiteLLM with cloud fallbacks, and Ollama and
+#   its key check when they run on this host → healthy / unhealthy
 #
 # Ollama, at each URL in ~/.config/ollama/ollama-urls (this host, or the
 # Ollama hosts through WireGuard): GET /api/tags over HTTPS, checked with
@@ -101,6 +101,10 @@ pod_health_check "llm-companion-caddy"         "Caddy"          || rc=1
 pod_health_check "llm-terminal-caddy"          "Open Terminal's Caddy" || rc=1
 if podman container exists llm-companion-anubis; then
     pod_health_check "llm-companion-anubis"    "Anubis"         || rc=1
+fi
+# Present with cloud fallbacks (llm_fallback_providers).
+if podman container exists llm-companion-litellm; then
+    pod_health_check "llm-companion-litellm"   "LiteLLM"        || rc=1
 fi
 # Absent on a host that uses Ollama hosts.
 if podman container exists llm-ollama-ollama; then
