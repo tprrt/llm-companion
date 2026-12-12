@@ -26,6 +26,23 @@
 	}
 }
 
+# Chats on the OpenAI-compatible API, when LLM_FALLBACK is "on": to LiteLLM,
+# which tries Ollama, then the cloud fallbacks. The rest of /ollama/v1 and
+# Ollama's own API (/ollama/api) still go to Ollama.
+(ollama_v1_on) {
+	@ollama_v1 path /v1/chat/completions
+	reverse_proxy @ollama_v1 https://localhost:4000 {
+		header_up X-Real-IP {client_ip}
+		header_up Authorization "Bearer {$LITELLM_MASTER_KEY}"
+		transport http {
+			tls_trust_pool file /etc/caddy/ca.pem
+		}
+	}
+}
+
+(ollama_v1_off) {
+}
+
 # Routes shared by the site below and the public site (public.caddy).
 (routes) {
 	# ── Ollama API — Bearer token protected ────────────────────────────
@@ -42,6 +59,8 @@
 
 		# Strip the /ollama prefix before forwarding to Ollama.
 		uri strip_prefix /ollama
+
+		import ollama_v1_{$LLM_FALLBACK:off}
 
 		# Forward authenticated requests to Ollama, in the llm-ollama pod on
 		# this host or on the Ollama hosts (OLLAMA_UPSTREAMS).

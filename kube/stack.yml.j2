@@ -1270,6 +1270,16 @@ spec:
             secretKeyRef:
               name: llm-companion-secrets
               key: ollama-backend-key
+{% if llm_fallback_providers %}
+        # /ollama/v1 goes to LiteLLM, with its key.
+        - name: LLM_FALLBACK
+          value: "on"
+        - name: LITELLM_MASTER_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llm-companion-secrets
+              key: litellm-master-key
+{% endif %}
 {% if llm_anubis | bool %}
         # Open WebUI requests go through Anubis.
         - name: LLM_WEBUI_VIA
