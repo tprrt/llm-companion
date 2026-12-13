@@ -26,10 +26,41 @@
         name: llm_ollama
         tasks_from: pull
       when: llm_pull_models | bool and not llm_ollama_remote | bool
-    # LiteLLM lists Ollama's models when it starts. After the pulls of every
-    # host, as each task runs on all hosts before the next one.
-    - name: Restart LiteLLM to route the pulled models
-      ansible.builtin.command:
-        cmd: podman restart llm-companion-litellm
-      changed_when: true
-      when: llm_pull_models | bool and not llm_ollama_host | bool and llm_fallback_providers | length > 0
+    # LiteLLM and Open WebUI list models when they start. After the pulls of
+    # every host, as each task runs on all hosts before the next one.
+    # A stopped stack lists the models when it starts.
+    - name: Check whether llm-companion is running
+      ansible.builtin.systemd:
+        name: llm-companion
+        scope: user
+      register: llm_companion_service
+      when: llm_pull_models | bool and not llm_ollama_host | bool
+
+    - name: Restart LiteLLM and Open WebUI to list the pulled models
+      when: >-
+        llm_pull_models | bool and not llm_ollama_host | bool
+        and llm_companion_service.status.ActiveState | default('') == 'active'
+        and ansible_play_hosts | map('extract', hostvars) | selectattr('llm_ollama_models_changed', 'defined')
+            | map(attribute='llm_ollama_models_changed') | map('bool') | select | list | length > 0
+      block:
+        - name: Restart LiteLLM
+          ansible.builtin.command:
+            cmd: podman restart llm-companion-litellm
+          changed_when: true
+          when: llm_fallback_providers | length > 0
+
+        # Open WebUI lists the models LiteLLM serves.
+        - name: Wait for LiteLLM
+          ansible.builtin.command:
+            cmd: podman healthcheck run llm-companion-litellm
+          register: llm_litellm_health
+          changed_when: false
+          retries: 60
+          delay: 5
+          until: llm_litellm_health.rc == 0
+          when: llm_fallback_providers | length > 0
+
+        - name: Restart Open WebUI
+          ansible.builtin.command:
+            cmd: podman restart llm-companion-open-webui
+          changed_when: true

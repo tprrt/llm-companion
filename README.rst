@@ -474,9 +474,15 @@ and stops if a listed provider has no key.
   get HTTP 502 naming the URL and the reason, not a cloud answer.
 - Model names work with or without ``:latest``, as with Ollama.
 - A model pulled at any time answers at once. Open WebUI lists the models
-  LiteLLM found when it started; the playbook restarts it after pulling
-  models. After pulling one by hand, run
-  ``podman restart llm-companion-litellm`` to list it.
+  LiteLLM found when it started; the playbook restarts both, if they run,
+  when a pull changed Ollama's models. After pulling one by hand, list it
+  with:
+
+  .. code-block:: bash
+
+     podman restart llm-companion-litellm &&
+       podman wait --condition=healthy llm-companion-litellm &&
+       podman restart llm-companion-open-webui
 - A model name LiteLLM has not seen on any Ollama URL gets HTTP 404, also
   while Ollama is down: it does not go to the cloud.
 - With fallbacks on, Open WebUI reaches its models through an OpenAI

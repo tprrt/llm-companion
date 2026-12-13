@@ -24,3 +24,16 @@
       {{ [ansible_facts['user_dir'] ~ '/.local/bin/pull-models.sh', '--yes']
          + (['--models', llm_ollama_models | join(',')] if llm_ollama_models | length > 0 else []) }}
   changed_when: true
+
+- name: List Ollama's models after the pull
+  ansible.builtin.command:
+    cmd: podman exec llm-ollama-ollama ollama list
+  register: llm_ollama_pulled
+  changed_when: false
+
+# Names and IDs: the MODIFIED column changes with the time alone.
+- name: Note whether the pull changed Ollama's models
+  ansible.builtin.set_fact:
+    llm_ollama_models_changed: >-
+      {{ (llm_ollama_ready.stdout_lines[1:] | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2') | sort)
+         != (llm_ollama_pulled.stdout_lines[1:] | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2') | sort) }}
