@@ -32,6 +32,8 @@ Stack architecture
 
    caddy :8080 (HTTPS only), the only port other hosts reach, through 443
      ├─ /ollama/api/*, /ollama/v1/*   Ollama keys   → host :11435, Ollama's key
+     │    /ollama/v1/chat/completions,
+     │    with cloud fallbacks                       → litellm :4000
      ├─ /searxng/*                    SearXNG keys  → searxng :8888
      └─ everything else               own login     → open-webui :3000
                                       (through anubis :8923, plain HTTP,
@@ -39,10 +41,15 @@ Stack architecture
 
    open-webui :3000
      ├─ chats, task model, embeddings  → host :11435, Ollama's key
+     │  (chats and task model through litellm :4000 with cloud fallbacks)
      ├─ web search                     → searxng :8888
      ├─ document text extraction       → tika :9998
      ├─ document vectors               → pgvector :5432 (PostgreSQL, TLS)
      └─ agent shell, once connected    → host :8000
+
+   litellm :4000, with cloud fallbacks (see `Cloud fallbacks`_)
+     ├─ first                          → host :11435, Ollama's key
+     └─ when Ollama does not answer    → each cloud model in order
 
    llm-terminal Pod: its own network namespace
    caddy :8000, published on the host for Open WebUI only
@@ -405,33 +412,83 @@ Embedding — RAG / document search (Open WebUI)
 
 Switch models inside OpenCode at any time with ``/models``.
 
-Cloud fallbacks — when the local stack is unavailable
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Cloud fallbacks
+~~~~~~~~~~~~~~~
 
-When Ollama is unreachable (stack down, travelling, constrained device),
-OpenCode can route to a cloud provider instead. Add them alongside the
-``ollama`` provider in ``opencode.json`` and switch with ``/models``.
+When Ollama does not answer (stopped, host down, tunnel cut), chats can go
+to cloud models instead, with no change on the client: Open WebUI's chats
+and the chats on ``/ollama/v1`` (OpenCode) go through LiteLLM, in the
+stack's pod, which tries Ollama first, then each model of
+``llm_fallback_providers`` in order, and goes back to Ollama once it
+answers. Off by default: with the list empty, nothing leaves the host.
+
+.. code-block:: yaml
+
+   # ansible/inventory/hosts.yml, per host, or group_vars/all.yml
+   llm_fallback_providers:
+     - {provider: lumo, model: openai/lumo-max, api_base: "https://lumo-api.proton.me/v1"}
+     - {provider: openrouter, model: "openrouter/~deepseek/deepseek-flash-latest"}
+     - {provider: anthropic, model: anthropic/claude-opus-5-5}
+     - {provider: anthropic, model: anthropic/claude-sonnet-5-5}
+
+Each provider's key goes in ``~/.config/ollama/fallback-keys.env`` on the
+host, as ``LUMO_API_KEY=``, ``OPENROUTER_API_KEY=`` and
+``ANTHROPIC_API_KEY=`` lines. The playbook sets the file to mode 0600,
+and stops if a listed provider has no key.
 
 .. list-table::
    :header-rows: 1
 
    * - Provider
-     - Model ID
-     - Strength
+     - Model
+     - Tested
+   * - Lumo (Proton)
+     - ``lumo-max``, OpenAI-compatible API
+     - No. It gets Open WebUI's ``"reasoning_effort": "none"`` as is;
+       whether it accepts that value is not known
+   * - OpenRouter
+     - ``~deepseek/deepseek-flash-latest``
+     - Yes: chats switch in about 5 s when Ollama stops, and back
    * - Anthropic
-     - ``anthropic/claude-sonnet-4-6``
-     - Best tool-use + coding; cloud equivalent of Qwen3.8 27B
-   * - Anthropic
-     - ``anthropic/claude-haiku-4-5``
-     - Fast and cheap; good for quick Q&A and light tasks
-   * - GitHub Copilot
-     - ``github/gpt-4o``
-     - Strong general + coding; available on most Copilot plans
-   * - GitHub Copilot
-     - ``github/o3-mini``
-     - Reasoning-focused; for harder reasoning than the CPU models handle
+     - ``claude-opus-5-5``, ``claude-sonnet-5-5``
+     - No
 
-See the `Configure OpenCode`_ section for the provider configuration.
+- The cloud models answer only as fallbacks: they are not in the model
+  lists, and a request that names one, or that carries its own
+  ``fallbacks``, is refused. A request Ollama refuses, e.g. with a broken
+  image, gets Ollama's error and does not go to the cloud. A slow answer
+  from Ollama is not a failure: LiteLLM waits up to
+  ``llm_fallback_timeout`` (600 s) for it.
+- Before each chat, LiteLLM checks which Ollama URLs answer within 3 s, and
+  sends the chat to one of those that have the model: with several Ollama
+  hosts, one that is down is left out. Before a chat goes to the cloud, the
+  URLs that did not answer are checked again, for up to 10 s, so a slow
+  check alone does not send chats to the cloud; when a host is unreachable
+  rather than refusing connections, the chat that finds it down waits about
+  13 s for the cloud's answer. A URL that fails a check is left out for
+  10 s, so once Ollama is back, chats can still go to the cloud for up to
+  10 s. A reply already streaming when Ollama stops ends with an error; the
+  next request goes to the cloud.
+- An Ollama URL that refuses LiteLLM's check, with a wrong key (HTTP 4xx)
+  or a certificate LiteLLM does not accept, does not count as down: chats
+  get HTTP 502 naming the URL and the reason, not a cloud answer.
+- Model names work with or without ``:latest``, as with Ollama.
+- A model pulled at any time answers at once. Open WebUI lists the models
+  LiteLLM found when it started; the playbook restarts it after pulling
+  models. After pulling one by hand, run
+  ``podman restart llm-companion-litellm`` to list it.
+- A model name LiteLLM has not seen on any Ollama URL gets HTTP 404, also
+  while Ollama is down: it does not go to the cloud.
+- With fallbacks on, Open WebUI reaches its models through an OpenAI
+  connection to LiteLLM, added to the OpenAI connections an admin made,
+  and its Ollama connection is off: manage Ollama's models with
+  ``pull-models.sh``, not from Open WebUI's admin page. Turning fallbacks
+  off gives the chats back to the Ollama connection.
+- When the stack starts, Open WebUI waits up to 2 min for LiteLLM. If
+  LiteLLM is not up by then, restart Open WebUI once it is.
+- Ollama's own API (``/ollama/api``) and the rest of ``/ollama/v1``, such
+  as embeddings, do not fall back.
+- LiteLLM uses about 900 MB of memory.
 
 ----
 
@@ -734,6 +791,10 @@ Accepted risks
   every chat and document in clear.
 - ``pull-models.sh`` pulls Ollama models by tag, which the publisher can
   move to other weights.
+- With cloud fallbacks, a chat sent while Ollama does not answer goes to a
+  cloud provider with its whole history, including document excerpts and
+  web search results added to it, and so do the title and tag requests
+  Open WebUI makes from it.
 
 Public access
 ^^^^^^^^^^^^^
@@ -887,6 +948,14 @@ Caddy auth enforcement, and Open WebUI's connectivity to Ollama — run:
    ssh myhost 'bash -s' < scripts/functional-tests.sh    # bare-metal host, no repo checked out
    ./scripts/vm.sh functional-check                      # against a running VM
 
+With cloud fallbacks, it also checks a chat through LiteLLM;
+``--fallback-switch`` stops Ollama for one chat, which a cloud model must
+answer, then starts it again (that prompt goes to the provider):
+
+.. code-block:: bash
+
+   ssh myhost 'bash -s -- --fallback-switch' < scripts/functional-tests.sh
+
 Requires a pulled model (``./scripts/pull-models.sh``) and the same
 ``OLLAMA_API_KEY`` as ``check-services.sh``. Not installed by Ansible and not
 run in CI — it needs a live deployment with pulled models and network
@@ -924,35 +993,8 @@ Configure OpenCode
 Replace ``<host>`` with ``llm_public_hostname`` or one of
 ``llm_tls_hostnames``.
 
-To add cloud fallbacks, extend the ``provider`` block:
-
-.. code-block:: json
-
-   "anthropic": {
-     "options": {
-       "apiKey": "sk-ant-..."
-     },
-     "models": {
-       "claude-sonnet-4-6": { "name": "Claude Sonnet 4.6 (cloud)", "tools": true },
-       "claude-haiku-4-5":  { "name": "Claude Haiku 4.5 (cloud)",  "tools": true }
-     }
-   },
-   "github": {
-     "npm": "@ai-sdk/openai-compatible",
-     "name": "GitHub Copilot",
-     "options": {
-       "baseURL": "https://models.inference.ai.azure.com",
-       "headers": { "Authorization": "Bearer <github-pat>" }
-     },
-     "models": {
-       "gpt-4o":  { "name": "Copilot GPT-4o (cloud)",  "tools": true },
-       "o3-mini": { "name": "Copilot o3-mini (cloud)", "tools": true }
-     }
-   }
-
-The ``github-pat`` needs the ``models:read`` scope (GitHub → Settings → Developer
-settings → Personal access tokens). Switch between local and cloud with ``/model``
-inside OpenCode at any time.
+With cloud fallbacks (see `Cloud fallbacks`_), OpenCode falls back
+through the same ``ollama`` provider, with no change here.
 
 AMD Radeon GPU (x86-64)
 ~~~~~~~~~~~~~~~~~~~~~~~~
